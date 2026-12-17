@@ -1,0 +1,449 @@
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const Module = require('node:module');
+const path = require('node:path');
+const babel = require('@babel/core');
+
+const APP_ROOT = path.resolve(__dirname, '..');
+
+function loadTranspiledModule(entryFile, { env = {}, mocks = {}, isDev = false } = {}) {
+  const prevEnv = { ...process.env };
+  const prevDev = global.__DEV__;
+  Object.assign(process.env, env);
+  global.__DEV__ = isDev;
+
+  const cache = {};
+
+  function compileAndLoad(filePath) {
+    const resolved = require.resolve(filePath);
+    if (cache[resolved]) {
+      return cache[resolved].exports;
+    }
+
+    const mod = { exports: {} };
+    cache[resolved] = mod;
+
+    const source = fs.readFileSync(resolved, 'utf8');
+    const transformed = babel.transformSync(source, {
+      filename: resolved,
+      plugins: [
+        require.resolve('@babel/plugin-transform-modules-commonjs'),
+        [require.resolve('@babel/plugin-transform-react-jsx'), { runtime: 'automatic' }],
+      ],
+    });
+
+    const localDir = path.dirname(resolved);
+    function localRequire(request) {
+      if (Object.prototype.hasOwnProperty.call(mocks, request)) {
+        return mocks[request];
+      }
+
+      if (request.startsWith('.')) {
+        const candidates = [
+          path.resolve(localDir, request),
+          path.resolve(localDir, `${request}.js`),
+          path.resolve(localDir, `${request}.jsx`),
+          path.resolve(localDir, request, 'index.js'),
+        ];
+        const target = candidates.find((c) => fs.existsSync(c) && fs.statSync(c).isFile());
+        if (!target) {
+          throw new Error(`Cannot resolve relative import "${request}" from "${resolved}"`);
+        }
+        return compileAndLoad(target);
+      }
+
+      const rootRequire = Module.createRequire(resolved);
+      return rootRequire(request);
+    }
+
+    const fn = new Function('exports', 'require', 'module', '__filename', '__dirname', transformed.code);
+    fn(mod.exports, localRequire, mod, resolved, localDir);
+    return mod.exports;
+  }
+
+  try {
+    return {
+      exports: compileAndLoad(path.join(APP_ROOT, entryFile)),
+      load: (relPath) => compileAndLoad(path.join(APP_ROOT, relPath)),
+      cleanup: () => {
+        process.env = prevEnv;
+        if (prevDev === undefined) {
+          delete global.__DEV__;
+        } else {
+          global.__DEV__ = prevDev;
+        }
+      },
+    };
+  } catch (err) {
+    process.env = prevEnv;
+    if (prevDev === undefined) delete global.__DEV__;
+    else global.__DEV__ = prevDev;
+    throw err;
+  }
+}
+
+function createStorageMocks() {
+  const secureMap = new Map();
+  const asyncMap = new Map();
+
+  const secureStoreMock = {
+    WHEN_UNLOCKED_THIS_DEVICE_ONLY: 5,
+    async isAvailableAsync() {
+      return true;
+    },
+    async setItemAsync(key, value) {
+      secureMap.set(key, String(value));
+    },
+    async getItemAsync(key) {
+      return secureMap.has(key) ? secureMap.get(key) : null;
+    },
+    async deleteItemAsync(key) {
+      secureMap.delete(key);
+    },
+  };
+
+  const asyncStorageMock = {
+    async setItem(key, value) {
+      asyncMap.set(key, String(value));
+    },
+    async getItem(key) {
+      return asyncMap.has(key) ? asyncMap.get(key) : null;
+    },
+    async removeItem(key) {
+      asyncMap.delete(key);
+    },
+    async multiRemove(keys) {
+      for (const k of keys) asyncMap.delete(k);
+    },
+  };
+
+  return { secureMap, asyncMap, secureStoreMock, asyncStorageMock };
+}
+
+describe('a2zApp Security, Environment & Auth API Contract', () => {
+  it('enforces HTTPS production URL in release and permits localhost/LAN URLs in dev', () => {
+    const loader = loadTranspiledModule('src/utils/env.js', {
+      env: { EXPO_PUBLIC_API_BASE_URL: 'https://api.retaila2z.com/api' },
+      mocks: {
+        'expo-constants': { default: { expoConfig: { extra: {} } }, expoConfig: { extra: {} } },
+      },
+      isDev: false,
+    });
+
+    try {
+      const { resolveApiBaseUrl, PRODUCTION_API_BASE_URL } = loader.exports;
+      assert.equal(PRODUCTION_API_BASE_URL, 'https://api.retaila2z.com/api');
+      assert.equal(resolveApiBaseUrl('https://api.retaila2z.com/api/'), 'https://api.retaila2z.com/api');
+
+      // In release (__DEV__ = false), plain HTTP URLs fall back to HTTPS production URL
+      assert.equal(resolveApiBaseUrl('http://192.168.1.25:5000/api'), PRODUCTION_API_BASE_URL);
+      assert.equal(resolveApiBaseUrl('http://localhost:5000/api'), PRODUCTION_API_BASE_URL);
+
+      // In dev (__DEV__ = true), localhost / emulator / LAN HTTP URLs are permitted
+      global.__DEV__ = true;
+      assert.equal(resolveApiBaseUrl('http://localhost:5000/api'), 'http://localhost:5000/api');
+      assert.equal(resolveApiBaseUrl('http://10.0.2.2:5000/api'), 'http://10.0.2.2:5000/api');
+      assert.equal(resolveApiBaseUrl('http://192.168.1.40:5000/api'), 'http://192.168.1.40:5000/api');
+    } finally {
+      loader.cleanup();
+    }
+  });
+
+  it('stores JWT tokens strictly in SecureStore (never AsyncStorage) and clears all session data on cleanup', async () => {
+    const { secureMap, asyncMap, secureStoreMock, asyncStorageMock } = createStorageMocks();
+    const loader = loadTranspiledModule('src/utils/authStorage.js', {
+      mocks: {
+        'expo-secure-store': secureStoreMock,
+        '@react-native-async-storage/async-storage': asyncStorageMock,
+      },
+      isDev: true,
+    });
+
+    try {
+      const storage = loader.exports;
+      const sampleJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig';
+
+      await storage.setAccessToken(sampleJwt);
+      await storage.setActiveStoreId('store-branch-2');
+      await storage.setLastActivityAt(1735000000000);
+      await storage.setBiometricLockEnabled(true);
+
+      // Verify token is ONLY in SecureStore + memory, never AsyncStorage
+      assert.equal(secureMap.get(storage.TOKEN_KEY), sampleJwt);
+      assert.equal(storage.getInMemoryAccessToken(), sampleJwt);
+      for (const [, val] of asyncMap.entries()) {
+        assert.notEqual(val, sampleJwt);
+        assert.ok(!String(val).includes('eyJhbGciOi'), 'AsyncStorage must never contain JWT tokens');
+      }
+
+      // Simulate cold app restart (new module instance, empty memory, preserved SecureStore/AsyncStorage)
+      const coldLoader = loadTranspiledModule('src/utils/authStorage.js', {
+        mocks: {
+          'expo-secure-store': secureStoreMock,
+          '@react-native-async-storage/async-storage': asyncStorageMock,
+        },
+        isDev: true,
+      });
+      try {
+        assert.equal(coldLoader.exports.getInMemoryAccessToken(), null);
+        const restoredToken = await coldLoader.exports.getAccessToken();
+        const restoredStore = await coldLoader.exports.getActiveStoreId();
+        assert.equal(restoredToken, sampleJwt);
+        assert.equal(restoredStore, 'store-branch-2');
+
+        // Logout cleanup wipes SecureStore, memory, and AsyncStorage cached session keys
+        await coldLoader.exports.clearAuthSession({ clearBiometricPref: true });
+        assert.equal(coldLoader.exports.getInMemoryAccessToken(), null);
+        assert.equal(secureMap.has(storage.TOKEN_KEY), false);
+        assert.equal(asyncMap.has(storage.ACTIVE_STORE_ID_KEY), false);
+        assert.equal(asyncMap.has(storage.LAST_ACTIVITY_AT_KEY), false);
+        assert.equal(asyncMap.has(storage.BIOMETRIC_LOCK_ENABLED_KEY), false);
+      } finally {
+        coldLoader.cleanup();
+      }
+    } finally {
+      loader.cleanup();
+    }
+  });
+
+  it('apiClient + authApi attach Authorization Bearer & x-store-id headers and clear session on 401', async () => {
+    const { secureMap, asyncMap, secureStoreMock, asyncStorageMock } = createStorageMocks();
+    const observedHeaders = [];
+    let logoutCalled = false;
+
+    const server = http.createServer((req, res) => {
+      observedHeaders.push({ url: req.url, method: req.method, headers: req.headers });
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+
+        if (req.method === 'POST' && req.url === '/api/auth/login') {
+          const parsed = JSON.parse(body || '{}');
+          if (parsed.password === 'wrong') {
+            res.statusCode = 401;
+            res.end(JSON.stringify({ success: false, message: 'Invalid ID or password' }));
+            return;
+          }
+          res.statusCode = 200;
+          res.end(
+            JSON.stringify({
+              success: true,
+              token: 'jwt-mobile-test-token',
+              user: {
+                id: 'user-1',
+                name: 'Suresh Salve',
+                role: 'admin',
+                permissions: ['billing', 'inventory'],
+                stores: [
+                  { id: 'store-1', name: 'Main Store' },
+                  { id: 'store-2', name: 'Branch Store' },
+                ],
+              },
+            })
+          );
+          return;
+        }
+
+        if (req.method === 'GET' && req.url === '/api/auth/me') {
+          if (req.headers.authorization !== 'Bearer jwt-mobile-test-token') {
+            res.statusCode = 401;
+            res.end(JSON.stringify({ success: false, message: 'Invalid or expired session token.' }));
+            return;
+          }
+          res.statusCode = 200;
+          res.end(JSON.stringify({ success: true, user: { id: 'user-1', role: 'admin' } }));
+          return;
+        }
+
+        if (req.method === 'GET' && req.url === '/api/protected-expired') {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ success: false, message: 'Invalid or expired session token.' }));
+          return;
+        }
+
+        if (req.method === 'POST' && req.url === '/api/auth/logout') {
+          logoutCalled = true;
+          res.statusCode = 200;
+          res.end(JSON.stringify({ success: true, message: 'Logged out successfully.' }));
+          return;
+        }
+
+        res.statusCode = 404;
+        res.end(JSON.stringify({ success: false, message: 'Not found' }));
+      });
+    });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+
+    const loader = loadTranspiledModule('src/api/apiClient.js', {
+      env: { EXPO_PUBLIC_API_BASE_URL: `http://127.0.0.1:${port}/api` },
+      mocks: {
+        'expo-constants': { default: { expoConfig: { extra: {} } }, expoConfig: { extra: {} } },
+        'expo-secure-store': secureStoreMock,
+        '@react-native-async-storage/async-storage': asyncStorageMock,
+      },
+      isDev: true,
+    });
+
+    try {
+      const storage = loader.load('src/utils/authStorage.js');
+      const authApi = loader.load('src/api/authApi.js');
+      const apiClient = loader.exports;
+
+      let unauthorizedCount = 0;
+      const unsub = apiClient.subscribeUnauthorized(() => {
+        unauthorizedCount += 1;
+      });
+
+      // 1. Failed login returns clean 401 error message without emitting session logout
+      await assert.rejects(
+        () => authApi.loginRequest('admin@retaila2z.com', 'wrong'),
+        (err) => err.message === 'Invalid ID or password' && err.status === 401
+      );
+      assert.equal(unauthorizedCount, 0);
+
+      // 2. Valid login + active store selection attaches Bearer & x-store-id on protected requests
+      const loginRes = await authApi.loginRequest('admin@retaila2z.com', 'Admin@123');
+      assert.equal(loginRes.success, true);
+      await storage.setAccessToken(loginRes.token);
+      await storage.setActiveStoreId('store-2');
+
+      const meRes = await authApi.meRequest();
+      assert.equal(meRes.success, true);
+
+      const meReq = observedHeaders.find((r) => r.url === '/api/auth/me');
+      assert.equal(meReq.headers.authorization, 'Bearer jwt-mobile-test-token');
+      assert.equal(meReq.headers['x-store-id'], 'store-2');
+
+      // 3. Logout request reaches backend
+      await authApi.logoutRequest();
+      assert.equal(logoutCalled, true);
+
+      // 4. Unexpected 401 on protected endpoint clears SecureStore + memory + emits logout event
+      await assert.rejects(
+        () => apiClient.apiRequest('/protected-expired'),
+        (err) => err.status === 401
+      );
+      assert.equal(unauthorizedCount, 1);
+      assert.equal(storage.getInMemoryAccessToken(), null);
+      assert.equal(secureMap.has(storage.TOKEN_KEY), false);
+      assert.equal(asyncMap.has(storage.ACTIVE_STORE_ID_KEY), false);
+
+      unsub();
+    } finally {
+      loader.cleanup();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('filters bottom tabs and Dashboard Workspace modules by role and permissions accurately', () => {
+    const loader = loadTranspiledModule('src/utils/navigationTabs.js', { isDev: false });
+    try {
+      const {
+        getVisibleTabsForUser,
+        getVisibleWorkspaceModulesForUser,
+        findScreenForUser,
+      } = loader.exports;
+
+      assert.deepEqual(
+        getVisibleTabsForUser({ role: 'admin', permissions: [] }).map((t) => t.key),
+        ['dashboard', 'customers', 'items', 'suppliers', 'settings']
+      );
+      assert.deepEqual(
+        getVisibleWorkspaceModulesForUser({ role: 'admin', permissions: [] }).map((m) => m.key),
+        ['billing', 'sales', 'inventory', 'reports', 'collections', 'approvals', 'purchases']
+      );
+
+      assert.deepEqual(
+        getVisibleTabsForUser({ role: 'salesman', permissions: ['billing', 'customers'] }).map((t) => t.key),
+        ['dashboard', 'customers']
+      );
+      assert.deepEqual(
+        getVisibleWorkspaceModulesForUser({ role: 'salesman', permissions: ['billing', 'customers'] }).map((m) => m.key),
+        ['billing', 'collections']
+      );
+
+      assert.deepEqual(
+        getVisibleTabsForUser({ role: 'salesman', permissions: ['inventory', 'settings'] }).map((t) => t.key),
+        ['dashboard', 'items', 'suppliers', 'settings']
+      );
+      assert.deepEqual(
+        getVisibleWorkspaceModulesForUser({ role: 'collections', permissions: [] }).map((m) => m.key),
+        ['sales', 'collections']
+      );
+
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'approvals')?.title, 'Approvals');
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'purchases')?.title, 'Purchases');
+      assert.equal(findScreenForUser({ role: 'salesman', permissions: ['billing'] }, 'approvals'), null);
+    } finally {
+      loader.cleanup();
+    }
+  });
+
+  it('transpiles AuthContext, AppShell, and all Expo screens cleanly without syntax or missing relative import errors', () => {
+    const { secureStoreMock, asyncStorageMock } = createStorageMocks();
+    const rnStub = {
+      AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+      Keyboard: { addListener: () => ({ remove() {} }) },
+      ActivityIndicator: () => null,
+      KeyboardAvoidingView: ({ children }) => children,
+      Modal: ({ children }) => children,
+      Platform: { OS: 'ios' },
+      Pressable: ({ children }) => children,
+      ScrollView: ({ children }) => children,
+      StyleSheet: { create: (s) => s },
+      Switch: () => null,
+      Text: ({ children }) => children,
+      TextInput: () => null,
+      View: ({ children }) => children,
+    };
+
+    const loader = loadTranspiledModule('App.js', {
+      env: { EXPO_PUBLIC_API_BASE_URL: 'https://api.retaila2z.com/api' },
+      mocks: {
+        'expo-constants': { default: { expoConfig: { extra: {} } }, expoConfig: { extra: {} } },
+        'expo-secure-store': secureStoreMock,
+        '@react-native-async-storage/async-storage': asyncStorageMock,
+        'expo-local-authentication': {
+          AuthenticationType: { FINGERPRINT: 1, FACIAL_RECOGNITION: 2 },
+          hasHardwareAsync: async () => false,
+          isEnrolledAsync: async () => false,
+          supportedAuthenticationTypesAsync: async () => [],
+          authenticateAsync: async () => ({ success: false }),
+        },
+        'expo-status-bar': { StatusBar: () => null },
+        'react-native': rnStub,
+        'react-native-safe-area-context': {
+          SafeAreaProvider: ({ children }) => children,
+          SafeAreaView: ({ children }) => children,
+          useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+        },
+        '@expo/vector-icons': { Ionicons: () => null },
+      },
+      isDev: false,
+    });
+
+    try {
+      assert.equal(typeof loader.exports.default, 'function');
+      const authCtx = loader.load('src/context/AuthContext.jsx');
+      assert.equal(authCtx.INACTIVITY_TIMEOUT_MS, 60 * 60 * 1000);
+      assert.equal(typeof authCtx.AuthProvider, 'function');
+      assert.equal(typeof authCtx.useAuth, 'function');
+      assert.equal(typeof loader.load('src/components/AppShell.jsx').default, 'function');
+      assert.equal(typeof loader.load('src/screens/LoginScreen.jsx').default, 'function');
+      assert.equal(typeof loader.load('src/screens/StoreSelectScreen.jsx').default, 'function');
+      assert.equal(typeof loader.load('src/screens/DashboardScreen.jsx').default, 'function');
+      assert.equal(typeof loader.load('src/screens/ProfileScreen.jsx').default, 'function');
+      assert.equal(typeof loader.load('src/screens/ModulePlaceholderScreen.jsx').default, 'function');
+    } finally {
+      loader.cleanup();
+    }
+  });
+});
+

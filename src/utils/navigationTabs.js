@@ -1,7 +1,7 @@
 export const ALL_MAIN_TABS = [
   {
     key: 'dashboard',
-    label: 'Dashboard',
+    label: 'Home',
     icon: 'home-outline',
     activeIcon: 'home',
     permission: null,
@@ -9,6 +9,37 @@ export const ALL_MAIN_TABS = [
     description: 'Daily sales summary, store overview, and quick shortcuts.',
     highlights: ['Daily sales & billing overview', 'Store alerts & quick navigation'],
   },
+  {
+    key: 'sales',
+    label: 'Sales & Invoices',
+    icon: 'receipt-outline',
+    activeIcon: 'receipt',
+    permission: 'sales',
+    title: 'Sales & Invoices',
+    description: 'Browse store invoices, receipts, and payment status.',
+    highlights: ['Invoice search & history', 'Receipt sharing & payment tracking'],
+  },
+  {
+    key: 'billing',
+    label: 'Billing',
+    icon: 'calculator-outline',
+    activeIcon: 'calculator',
+    permission: 'billing',
+    title: 'Billing',
+    description: 'Create GST and non-GST invoices for walk-in and credit customers.',
+    highlights: ['Quick item lookup & list billing', 'Cash, UPI, Card & Credit settlement'],
+  },
+  {
+    key: 'reports',
+    label: 'Reports',
+    icon: 'bar-chart-outline',
+    activeIcon: 'bar-chart',
+    permission: 'reports',
+    title: 'Reports',
+    description: 'Monitor store sales performance, tax summaries, and stock health.',
+    highlights: ['Daily & monthly sales breakdown', 'GST & credit summary views'],
+  },
+  /* Temporarily hidden from bottom navigation (screens & business logic preserved):
   {
     key: 'customers',
     label: 'Customers',
@@ -39,6 +70,7 @@ export const ALL_MAIN_TABS = [
     description: 'View vendor directory, GST details, and purchase contacts.',
     highlights: ['Supplier directory & contacts', 'Linked purchase history'],
   },
+  */
   {
     key: 'settings',
     label: 'Settings',
@@ -76,6 +108,7 @@ export const ALL_WORKSPACE_MODULES = [
     description: 'Browse store invoices, receipts, and payment status.',
     highlights: ['Invoice search & history', 'Receipt sharing & payment tracking'],
   },
+  /* Temporarily hidden from Dashboard Workspace (routes, icons & business logic preserved):
   {
     key: 'inventory',
     tabKey: 'inventory',
@@ -100,6 +133,7 @@ export const ALL_WORKSPACE_MODULES = [
     description: 'Monitor store sales performance, tax summaries, and stock health.',
     highlights: ['Daily & monthly sales breakdown', 'GST & credit summary views'],
   },
+  */
   {
     key: 'collections',
     tabKey: 'collections',
@@ -124,6 +158,7 @@ export const ALL_WORKSPACE_MODULES = [
     description: 'Approve or reject staff billing requests, discounts, and credit overrides.',
     highlights: ['Pending approval queue', 'Discount & credit review logs'],
   },
+  /* Temporarily hidden from Dashboard Workspace:
   {
     key: 'purchases',
     tabKey: 'purchases',
@@ -136,11 +171,13 @@ export const ALL_WORKSPACE_MODULES = [
     description: 'Record supplier purchase bills and inward inventory batches.',
     highlights: ['Purchase entry tracking', 'Supplier invoice & batch stock updates'],
   },
+  */
 ];
 
 const ROLE_DEFAULT_TAB_KEYS = {
-  salesman: ['dashboard', 'customers'],
-  collections: ['dashboard', 'customers'],
+  // Temporarily swapped from ['dashboard', 'customers'] while Customers tab is hidden
+  salesman: ['dashboard', 'sales', 'billing'],
+  collections: ['dashboard', 'sales'],
 };
 
 const ROLE_DEFAULT_WORKSPACE_KEYS = {

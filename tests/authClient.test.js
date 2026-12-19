@@ -41,6 +41,9 @@ function loadTranspiledModule(entryFile, { env = {}, mocks = {}, isDev = false }
       }
 
       if (request.startsWith('.')) {
+        if (/\.(png|jpe?g|webp|gif)$/i.test(request)) {
+          return { uri: request };
+        }
         const candidates = [
           path.resolve(localDir, request),
           path.resolve(localDir, `${request}.js`),
@@ -352,17 +355,28 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       } = loader.exports;
 
       assert.deepEqual(
-        getVisibleTabsForUser({ role: 'admin', permissions: [] }).map((t) => t.key),
-        ['dashboard', 'customers', 'items', 'suppliers', 'settings']
+        getVisibleTabsForUser({ role: 'admin', permissions: [] }).map((t) => ({
+          key: t.key,
+          label: t.label,
+          icon: t.icon,
+          activeIcon: t.activeIcon,
+        })),
+        [
+          { key: 'dashboard', label: 'Home', icon: 'home-outline', activeIcon: 'home' },
+          { key: 'sales', label: 'Sales & Invoices', icon: 'receipt-outline', activeIcon: 'receipt' },
+          { key: 'billing', label: 'Billing', icon: 'calculator-outline', activeIcon: 'calculator' },
+          { key: 'reports', label: 'Reports', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
+          { key: 'settings', label: 'Settings', icon: 'settings-outline', activeIcon: 'settings' },
+        ]
       );
       assert.deepEqual(
         getVisibleWorkspaceModulesForUser({ role: 'admin', permissions: [] }).map((m) => m.key),
-        ['billing', 'sales', 'inventory', 'reports', 'collections', 'approvals', 'purchases']
+        ['billing', 'sales', 'collections', 'approvals']
       );
 
       assert.deepEqual(
-        getVisibleTabsForUser({ role: 'salesman', permissions: ['billing', 'customers'] }).map((t) => t.key),
-        ['dashboard', 'customers']
+        getVisibleTabsForUser({ role: 'salesman', permissions: ['billing', 'sales', 'customers'] }).map((t) => t.key),
+        ['dashboard', 'sales', 'billing']
       );
       assert.deepEqual(
         getVisibleWorkspaceModulesForUser({ role: 'salesman', permissions: ['billing', 'customers'] }).map((m) => m.key),
@@ -371,15 +385,26 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
 
       assert.deepEqual(
         getVisibleTabsForUser({ role: 'salesman', permissions: ['inventory', 'settings'] }).map((t) => t.key),
-        ['dashboard', 'items', 'suppliers', 'settings']
+        ['dashboard', 'settings']
+      );
+      assert.deepEqual(
+        getVisibleTabsForUser({ role: 'collections', permissions: [] }).map((t) => t.key),
+        ['dashboard', 'sales']
       );
       assert.deepEqual(
         getVisibleWorkspaceModulesForUser({ role: 'collections', permissions: [] }).map((m) => m.key),
         ['sales', 'collections']
       );
 
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'sales')?.title, 'Sales & Invoices');
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'billing')?.title, 'Billing');
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'reports')?.title, 'Reports');
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'settings')?.title, 'Settings');
       assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'approvals')?.title, 'Approvals');
-      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'purchases')?.title, 'Purchases');
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'collections')?.title, 'Credit & Collections');
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'inventory'), null);
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'purchases'), null);
+      assert.equal(findScreenForUser({ role: 'salesman', permissions: ['billing'] }, 'reports'), null);
       assert.equal(findScreenForUser({ role: 'salesman', permissions: ['billing'] }, 'approvals'), null);
     } finally {
       loader.cleanup();
@@ -392,16 +417,22 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
       Keyboard: { addListener: () => ({ remove() {} }) },
       ActivityIndicator: () => null,
+      Image: () => null,
+      ImageBackground: ({ children }) => children,
       KeyboardAvoidingView: ({ children }) => children,
       Modal: ({ children }) => children,
       Platform: { OS: 'ios' },
       Pressable: ({ children }) => children,
       ScrollView: ({ children }) => children,
-      StyleSheet: { create: (s) => s },
+      StyleSheet: {
+        create: (s) => s,
+        absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+      },
       Switch: () => null,
       Text: ({ children }) => children,
       TextInput: () => null,
       View: ({ children }) => children,
+      useWindowDimensions: () => ({ width: 390, height: 844 }),
     };
 
     const loader = loadTranspiledModule('App.js', {
@@ -441,6 +472,155 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       assert.equal(typeof loader.load('src/screens/DashboardScreen.jsx').default, 'function');
       assert.equal(typeof loader.load('src/screens/ProfileScreen.jsx').default, 'function');
       assert.equal(typeof loader.load('src/screens/ModulePlaceholderScreen.jsx').default, 'function');
+    } finally {
+      loader.cleanup();
+    }
+  });
+
+  it('keeps DashboardScreen hero banner height fixed (~180dp) with 45% contained shop illustration and clean initials', () => {
+    const { secureStoreMock, asyncStorageMock } = createStorageMocks();
+    const rnStub = {
+      AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+      Keyboard: { addListener: () => ({ remove() {} }) },
+      ActivityIndicator: () => null,
+      Image: 'Image',
+      ImageBackground: 'ImageBackground',
+      KeyboardAvoidingView: 'KeyboardAvoidingView',
+      Modal: ({ children }) => children,
+      Platform: { OS: 'android' },
+      Pressable: 'Pressable',
+      ScrollView: 'ScrollView',
+      StyleSheet: { create: (s) => s, absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } },
+      Switch: () => null,
+      Text: 'Text',
+      TextInput: 'TextInput',
+      View: 'View',
+      useWindowDimensions: () => ({ width: 360, height: 780 }),
+    };
+
+    const React = require('react');
+    let currentName = 'Suresh (Admin)';
+    const loader = loadTranspiledModule('src/components/AppShell.jsx', {
+      mocks: {
+        react: Object.assign({}, React, { useState: (init) => [init, () => {}] }),
+        'expo-constants': { default: { expoConfig: { extra: {} } }, expoConfig: { extra: {} } },
+        'expo-secure-store': secureStoreMock,
+        '@react-native-async-storage/async-storage': asyncStorageMock,
+        'expo-local-authentication': {},
+        'expo-status-bar': { StatusBar: () => null },
+        'react-native': rnStub,
+        'react-native-safe-area-context': {
+          useSafeAreaInsets: () => ({ top: 24, bottom: 0, left: 0, right: 0 }),
+        },
+        '@expo/vector-icons': { Ionicons: 'Ionicons' },
+        '../hooks/useAuth': {
+          useAuth: () => ({
+            user: { name: currentName, role: 'admin' },
+            role: 'admin',
+            stores: [{ id: 's1', name: 'RetailA2Z Main Store' }],
+            selectedStore: {
+              id: 's1',
+              name: 'RetailA2Z Main Store',
+              lowStockAlert: 5,
+              taxSettings: { defaultTaxRate: 18, isTaxInclusive: true },
+              allowNegativeStock: false,
+            },
+            selectStore: async () => {},
+            recordActivity: () => {},
+          }),
+        },
+      },
+      isDev: false,
+    });
+
+    try {
+      const AppShell = loader.exports.default;
+      const DashboardScreen = loader.load('src/screens/DashboardScreen.jsx').default;
+      const { getVisibleTabsForUser, getVisibleWorkspaceModulesForUser } = loader.load('src/utils/navigationTabs.js');
+
+      const dashTree = DashboardScreen({
+        workspaceModules: getVisibleWorkspaceModulesForUser({ role: 'admin', permissions: [] }),
+        onNavigateTab: () => {},
+      });
+      const shellTree = AppShell({
+        tabs: getVisibleTabsForUser({ role: 'admin', permissions: [] }),
+        activeScreen: 'dashboard',
+        onSelectTab: () => {},
+        onOpenProfile: () => {},
+        children: dashTree,
+      });
+
+      const heroCards = [];
+      const shopImages = [];
+      const avatarTexts = [];
+      const allTexts = [];
+      const workspaceTitles = [];
+      let dividerCount = 0;
+      let artworkContainerStyle = null;
+      let scrollPaddingHorizontal = null;
+      let bottomNavTabs = 0;
+
+      function flattenText(ch) {
+        if (typeof ch === 'string' || typeof ch === 'number') return String(ch);
+        if (Array.isArray(ch)) return ch.map(flattenText).join('');
+        return '';
+      }
+
+      function walk(node) {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) return node.forEach(walk);
+        const st = Array.isArray(node.props?.style)
+          ? Object.assign({}, ...node.props.style.filter(Boolean))
+          : node.props?.style || {};
+        if (node.type === 'Text') {
+          allTexts.push(flattenText(node.props?.children));
+          if (st.fontSize === 16 && st.fontWeight === '700') {
+            workspaceTitles.push(flattenText(node.props?.children));
+          }
+        }
+        if (st.height === 1 && st.backgroundColor === '#f3ebe2') {
+          dividerCount += 1;
+        }
+        if (node.type === 'ScrollView' && node.props?.contentContainerStyle) {
+          scrollPaddingHorizontal = node.props.contentContainerStyle.paddingHorizontal;
+        }
+        if (node.props?.accessibilityRole === 'tab') {
+          bottomNavTabs += 1;
+        }
+        if (node.props?.accessibilityLabel === 'Open profile') {
+          avatarTexts.push(flattenText(node.props?.children?.props?.children?.props?.children));
+        }
+        if (st.height === 180 && st.borderRadius === 20 && st.overflow === 'hidden') {
+          heroCards.push(st);
+        }
+        if (st.width === '45%' && st.height === '100%') {
+          artworkContainerStyle = st;
+        }
+        if (node.type === 'Image' && String(node.props?.source?.uri || '').includes('dashboard-shop-illustration.png')) {
+          shopImages.push({ resizeMode: node.props.resizeMode, style: st });
+        }
+        walk(node.props?.children);
+      }
+      walk(shellTree);
+
+      assert.equal(scrollPaddingHorizontal, 16);
+      assert.equal(bottomNavTabs, 5);
+      assert.deepEqual(workspaceTitles, ['Billing', 'Sales & Invoices', 'Credit & Collections', 'Approvals']);
+      assert.equal(dividerCount, 3);
+      assert.equal(heroCards.length, 1);
+      assert.equal(heroCards[0].height, 180);
+      assert.ok(artworkContainerStyle);
+      assert.equal(artworkContainerStyle.width, '45%');
+      assert.equal(shopImages.length, 1);
+      assert.equal(shopImages[0].resizeMode, 'contain');
+      assert.equal(shopImages[0].style.width, '100%');
+      assert.equal(shopImages[0].style.height, '100%');
+      assert.match(avatarTexts[0], /^[A-Z]{1,2}$/);
+      assert.equal(avatarTexts[0], 'SU');
+      assert.ok(allTexts.includes('Hello, Suresh'));
+      assert.ok(allTexts.includes('Admin'));
+      assert.ok(allTexts.includes('Stock alert'));
+      assert.ok(allTexts.includes('Default GST'));
     } finally {
       loader.cleanup();
     }

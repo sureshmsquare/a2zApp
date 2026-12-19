@@ -12,11 +12,11 @@ import { useAuth } from '../hooks/useAuth';
 import { COLORS } from '../utils/theme';
 
 function getInitials(name) {
-  const cleaned = String(name || '').trim();
-  if (!cleaned) return 'U';
-  const parts = cleaned.split(/\s+/).filter(Boolean);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  const stripped = String(name || '').replace(/\([^)]*\)/g, ' ').trim();
+  const words = stripped.match(/[A-Za-z]+/g) || String(name || '').match(/[A-Za-z]+/g) || [];
+  if (words.length === 0) return 'U';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
 }
 
 export default function ProfileScreen({ onBack }) {

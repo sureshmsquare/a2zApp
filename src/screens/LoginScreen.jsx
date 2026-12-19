@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -9,11 +10,18 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../hooks/useAuth';
 import { COLORS } from '../utils/theme';
+
+const STOREFRONT_HERO = require('../../assets/login-storefront-bg.jpg');
+const HERO_ASPECT_RATIO = 864 / 1152;
+const HERO_ROOF_TOP_RATIO = 0.305;
+const HERO_STEP_BOTTOM_RATIO = 0.735;
+const SHEET_OVERLAP = 26;
 
 function validateIdentifier(value) {
   const trimmed = String(value || '').trim();
@@ -38,6 +46,8 @@ function validatePassword(value) {
 export default function LoginScreen() {
   const { login, sessionNotice, clearSessionNotice } = useAuth();
   const passwordInputRef = useRef(null);
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -45,6 +55,20 @@ export default function LoginScreen() {
   const [fieldErrors, setFieldErrors] = useState({ identifier: '', password: '' });
   const [apiError, setApiError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const heroRenderWidth = Math.min(windowWidth, 480);
+  const naturalHeroHeight = Math.round(heroRenderWidth / HERO_ASPECT_RATIO);
+  const headerTopPadding = Math.max(insets.top, 12) + 8;
+  const headerReserveHeight = headerTopPadding + 78;
+  const storefrontSpan = Math.round(
+    naturalHeroHeight * (HERO_STEP_BOTTOM_RATIO - HERO_ROOF_TOP_RATIO)
+  );
+  const heroHeight = Math.max(
+    headerReserveHeight + storefrontSpan + SHEET_OVERLAP + 14,
+    Math.round(naturalHeroHeight * 0.76)
+  );
+  const heroImageTop =
+    heroHeight - SHEET_OVERLAP - 4 - Math.round(naturalHeroHeight * HERO_STEP_BOTTOM_RATIO);
 
   const handleIdentifierChange = (text) => {
     setIdentifier(text);
@@ -87,242 +111,270 @@ export default function LoginScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={styles.root}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
+          style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          bounces={false}
         >
-          {/* Top Brand Hero */}
-          <View style={styles.brandSection}>
-            <View style={styles.brandPill}>
-              <View style={styles.brandDot} />
-              <Text style={styles.brandPillText}>RETAILA2Z WORKSPACE</Text>
+          {/* Top Illustrated Storefront Hero */}
+          <View style={[styles.heroSection, { height: heroHeight }]}>
+            <View style={styles.heroGroundTint} />
+            <Image
+              source={STOREFRONT_HERO}
+              resizeMode="cover"
+              accessibilityIgnoresInvertColors
+              style={[
+                styles.heroImage,
+                {
+                  width: heroRenderWidth,
+                  height: naturalHeroHeight,
+                  top: heroImageTop,
+                },
+              ]}
+            />
+
+            <View style={[styles.brandOverlay, { paddingTop: headerTopPadding }]}>
+              <Text style={styles.heroTitle}>
+                Retail<Text style={styles.heroAccent}>A2Z</Text>
+              </Text>
+              <Text style={styles.heroSubtitle}>
+                Billing, inventory & collections
+              </Text>
             </View>
-            <Text style={styles.heroTitle}>
-              Retail<Text style={styles.heroAccent}>A2Z</Text>
-            </Text>
-            <Text style={styles.heroSubtitle}>
-              Billing, Inventory & Collections on the go.
-            </Text>
           </View>
 
-          {/* White Login Card */}
-          <View style={styles.card}>
-            <View style={styles.cardHeaderIcon}>
-              <Ionicons name="log-in-outline" size={22} color={COLORS.primary} />
-            </View>
-            <Text style={styles.cardTitle}>Login</Text>
-            <Text style={styles.cardSubtitle}>
-              Sign in with your email or 10-digit mobile number.
-            </Text>
+          {/* Rounded Full-Width White Login Bottom Sheet */}
+          <View
+            style={[
+              styles.sheetCard,
+              { paddingBottom: Math.max(insets.bottom, 16) + 16 },
+            ]}
+          >
+            <View style={styles.sheetInner}>
+              <Text style={styles.cardTitle}>Login</Text>
+              <Text style={styles.cardSubtitle}>
+                Sign in with your email or 10-digit mobile number.
+              </Text>
 
-            {sessionNotice ? (
-              <View style={styles.noticeBox}>
-                <Ionicons name="time-outline" size={18} color={COLORS.primaryDark} />
-                <Text style={styles.noticeText}>{sessionNotice}</Text>
-              </View>
-            ) : null}
-
-            {apiError ? (
-              <View style={styles.errorBanner} accessibilityRole="alert">
-                <Ionicons name="alert-circle-outline" size={18} color={COLORS.error} />
-                <Text style={styles.errorBannerText}>{apiError}</Text>
-              </View>
-            ) : null}
-
-            {/* Identifier Field */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Email or mobile number</Text>
-              <View
-                style={[
-                  styles.inputWrapper,
-                  fieldErrors.identifier ? styles.inputWrapperError : null,
-                ]}
-              >
-                <Ionicons
-                  name="person-outline"
-                  size={18}
-                  color={COLORS.subtle}
-                  style={styles.leadingIcon}
-                />
-                <TextInput
-                  style={styles.input}
-                  value={identifier}
-                  onChangeText={handleIdentifierChange}
-                  placeholder="Enter email or 10-digit mobile"
-                  placeholderTextColor={COLORS.subtle}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="email-address"
-                  textContentType="username"
-                  returnKeyType="next"
-                  editable={!isSubmitting}
-                  onSubmitEditing={() => passwordInputRef.current?.focus()}
-                />
-              </View>
-              {fieldErrors.identifier ? (
-                <Text style={styles.fieldErrorText}>{fieldErrors.identifier}</Text>
+              {sessionNotice ? (
+                <View style={styles.noticeBox}>
+                  <Ionicons name="time-outline" size={18} color={COLORS.primaryDark} />
+                  <Text style={styles.noticeText}>{sessionNotice}</Text>
+                </View>
               ) : null}
-            </View>
 
-            {/* Password Field */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Password</Text>
-              <View
-                style={[
-                  styles.inputWrapper,
-                  fieldErrors.password ? styles.inputWrapperError : null,
-                ]}
-              >
-                <Ionicons
-                  name="lock-closed-outline"
-                  size={18}
-                  color={COLORS.subtle}
-                  style={styles.leadingIcon}
-                />
-                <TextInput
-                  ref={passwordInputRef}
-                  style={styles.input}
-                  value={password}
-                  onChangeText={handlePasswordChange}
-                  placeholder="Enter your password"
-                  placeholderTextColor={COLORS.subtle}
-                  secureTextEntry={!showPassword}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  textContentType="password"
-                  returnKeyType="done"
-                  editable={!isSubmitting}
-                  onSubmitEditing={handleSubmit}
-                />
-                <Pressable
-                  onPress={() => setShowPassword((prev) => !prev)}
-                  hitSlop={10}
-                  accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                  style={styles.eyeButton}
+              {apiError ? (
+                <View style={styles.errorBanner} accessibilityRole="alert">
+                  <Ionicons name="alert-circle-outline" size={18} color={COLORS.error} />
+                  <Text style={styles.errorBannerText}>{apiError}</Text>
+                </View>
+              ) : null}
+
+              {/* Identifier Field */}
+              <View style={styles.fieldGroup}>
+                <Text style={styles.label}>Email or mobile number</Text>
+                <View
+                  style={[
+                    styles.inputWrapper,
+                    fieldErrors.identifier ? styles.inputWrapperError : null,
+                  ]}
                 >
                   <Ionicons
-                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                    size={20}
-                    color={COLORS.muted}
+                    name="person-outline"
+                    size={19}
+                    color={COLORS.subtle}
+                    style={styles.leadingIcon}
                   />
-                </Pressable>
+                  <TextInput
+                    style={styles.input}
+                    value={identifier}
+                    onChangeText={handleIdentifierChange}
+                    placeholder="Enter email or 10-digit mobile"
+                    placeholderTextColor={COLORS.subtle}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    textContentType="username"
+                    returnKeyType="next"
+                    editable={!isSubmitting}
+                    onSubmitEditing={() => passwordInputRef.current?.focus()}
+                  />
+                </View>
+                {fieldErrors.identifier ? (
+                  <Text style={styles.fieldErrorText}>{fieldErrors.identifier}</Text>
+                ) : null}
               </View>
-              {fieldErrors.password ? (
-                <Text style={styles.fieldErrorText}>{fieldErrors.password}</Text>
-              ) : null}
-            </View>
 
-            {/* Primary Submit Button */}
-            <Pressable
-              onPress={handleSubmit}
-              disabled={isSubmitting}
-              style={({ pressed }) => [
-                styles.submitButton,
-                (pressed || isSubmitting) && styles.submitButtonPressed,
-              ]}
-            >
-              {isSubmitting ? (
-                <ActivityIndicator color="#ffffff" size="small" />
-              ) : (
-                <>
-                  <Text style={styles.submitButtonText}>Sign in</Text>
-                  <Ionicons name="arrow-forward" size={18} color="#ffffff" />
-                </>
-              )}
-            </Pressable>
+              {/* Password Field */}
+              <View style={styles.fieldGroup}>
+                <Text style={styles.label}>Password</Text>
+                <View
+                  style={[
+                    styles.inputWrapper,
+                    fieldErrors.password ? styles.inputWrapperError : null,
+                  ]}
+                >
+                  <Ionicons
+                    name="lock-closed-outline"
+                    size={19}
+                    color={COLORS.subtle}
+                    style={styles.leadingIcon}
+                  />
+                  <TextInput
+                    ref={passwordInputRef}
+                    style={styles.input}
+                    value={password}
+                    onChangeText={handlePasswordChange}
+                    placeholder="Enter your password"
+                    placeholderTextColor={COLORS.subtle}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    textContentType="password"
+                    returnKeyType="done"
+                    editable={!isSubmitting}
+                    onSubmitEditing={handleSubmit}
+                  />
+                  <Pressable
+                    onPress={() => setShowPassword((prev) => !prev)}
+                    hitSlop={10}
+                    accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                    style={styles.eyeButton}
+                  >
+                    <Ionicons
+                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                      size={20}
+                      color={COLORS.muted}
+                    />
+                  </Pressable>
+                </View>
+                {fieldErrors.password ? (
+                  <Text style={styles.fieldErrorText}>{fieldErrors.password}</Text>
+                ) : null}
+              </View>
+
+              {/* Primary Submit Button */}
+              <Pressable
+                onPress={handleSubmit}
+                disabled={isSubmitting}
+                style={({ pressed }) => [
+                  styles.submitButton,
+                  (pressed || isSubmitting) && styles.submitButtonPressed,
+                ]}
+              >
+                {isSubmitting ? (
+                  <ActivityIndicator color="#ffffff" size="small" />
+                ) : (
+                  <>
+                    <Text style={styles.submitButtonText}>Sign in</Text>
+                    <Ionicons name="arrow-forward" size={19} color="#ffffff" />
+                  </>
+                )}
+              </Pressable>
+            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  root: {
     flex: 1,
-    backgroundColor: COLORS.mintBg,
+    backgroundColor: COLORS.surface,
   },
   flex: {
     flex: 1,
   },
+  scroll: {
+    flex: 1,
+    backgroundColor: '#fef0e5',
+  },
   scrollContent: {
     flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 28,
+    backgroundColor: COLORS.surface,
   },
-  brandSection: {
-    marginBottom: 22,
-    paddingHorizontal: 4,
-  },
-  brandPill: {
-    flexDirection: 'row',
+  heroSection: {
+    width: '100%',
+    backgroundColor: '#fef0e5',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    backgroundColor: COLORS.tealSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    gap: 6,
-    marginBottom: 10,
+    overflow: 'hidden',
+    position: 'relative',
   },
-  brandDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.teal,
+  heroGroundTint: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '42%',
+    backgroundColor: '#ffdbae',
   },
-  brandPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    color: COLORS.teal,
+  heroImage: {
+    position: 'absolute',
+    alignSelf: 'center',
+  },
+  brandOverlay: {
+    width: '100%',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    zIndex: 2,
   },
   heroTitle: {
-    fontSize: 32,
+    fontSize: 38,
     fontWeight: '800',
-    color: COLORS.ink,
-    letterSpacing: -0.5,
+    color: '#0b1220',
+    letterSpacing: -0.9,
+    textAlign: 'center',
   },
   heroAccent: {
-    color: COLORS.primary,
+    color: '#f57214',
   },
   heroSubtitle: {
-    marginTop: 4,
-    fontSize: 14,
-    color: COLORS.muted,
+    marginTop: 2,
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#475569',
+    textAlign: 'center',
   },
-  card: {
+  sheetCard: {
+    flex: 1,
+    marginTop: -SHEET_OVERLAP,
     backgroundColor: COLORS.surface,
-    borderRadius: 20,
-    padding: 22,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    paddingTop: 28,
+    paddingHorizontal: 24,
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 8,
   },
-  cardHeaderIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: COLORS.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 14,
+  sheetInner: {
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
   },
   cardTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: COLORS.ink,
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#0b1220',
+    letterSpacing: -0.6,
     marginBottom: 4,
   },
   cardSubtitle: {
-    fontSize: 13.5,
+    fontSize: 14,
     color: COLORS.muted,
-    marginBottom: 18,
+    marginBottom: 22,
+    lineHeight: 20,
   },
   noticeBox: {
     flexDirection: 'row',
@@ -359,23 +411,23 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   fieldGroup: {
-    marginBottom: 15,
+    marginBottom: 16,
   },
   label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.text,
-    marginBottom: 7,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#0b1220',
+    marginBottom: 8,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 48,
-    borderRadius: 12,
+    height: 50,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.borderStrong,
     backgroundColor: COLORS.surface,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
   },
   inputWrapperError: {
     borderColor: COLORS.error,
@@ -401,22 +453,26 @@ const styles = StyleSheet.create({
     color: COLORS.error,
   },
   submitButton: {
-    marginTop: 6,
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: COLORS.primary,
+    marginTop: 8,
+    height: 54,
+    borderRadius: 15,
+    backgroundColor: '#f96d12',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+    shadowColor: '#f96d12',
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
   },
   submitButtonPressed: {
-    opacity: 0.85,
+    opacity: 0.88,
   },
   submitButtonText: {
     color: '#ffffff',
-    fontSize: 15.5,
-    fontWeight: '600',
+    fontSize: 16.5,
+    fontWeight: '700',
   },
 });
-

@@ -13,11 +13,11 @@ import { useAuth } from '../hooks/useAuth';
 import { COLORS } from '../utils/theme';
 
 function getInitials(name) {
-  const cleaned = String(name || '').trim();
-  if (!cleaned) return 'U';
-  const parts = cleaned.split(/\s+/).filter(Boolean);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  const stripped = String(name || '').replace(/\([^)]*\)/g, ' ').trim();
+  const words = stripped.match(/[A-Za-z]+/g) || String(name || '').match(/[A-Za-z]+/g) || [];
+  if (words.length === 0) return 'U';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
 }
 
 export default function AppShell({
@@ -84,7 +84,9 @@ export default function AppShell({
             </View>
           </Pressable>
           <View style={styles.brandTextWrap}>
-            <Text style={styles.brandTitle}>RetailA2Z</Text>
+            <Text style={styles.brandTitle}>
+              Retail<Text style={styles.brandTitleAccent}>A2Z</Text>
+            </Text>
             <Pressable
               onPress={() => {
                 recordActivity();
@@ -98,7 +100,7 @@ export default function AppShell({
                 canSwitchStores && pressed && styles.pillPressed,
               ]}
             >
-              <Ionicons name="storefront-outline" size={12} color={COLORS.teal} />
+              <Ionicons name="storefront-outline" size={13} color={COLORS.primaryDark} />
               <Text style={styles.storeSelectorText} numberOfLines={1}>
                 {selectedStore?.name || 'Select Store'}
               </Text>
@@ -170,7 +172,9 @@ export default function AppShell({
                 />
               </View>
               <Text
-                numberOfLines={1}
+                numberOfLines={2}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
                 style={[
                   styles.tabLabel,
                   isActive && styles.tabLabelActive,
@@ -269,81 +273,86 @@ export default function AppShell({
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: '#fdf6ed',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingBottom: 12,
-    backgroundColor: COLORS.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    paddingBottom: 10,
+    backgroundColor: '#fdf6ed',
   },
   brandGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
     flex: 1,
     marginRight: 12,
   },
   headerProfileButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: COLORS.surface,
-    padding: 2,
-    borderWidth: 1.5,
-    borderColor: COLORS.borderStrong,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#fde3cc',
   },
   headerProfileButtonActive: {
+    borderWidth: 2,
     borderColor: COLORS.primary,
   },
   brandTextWrap: {
     flex: 1,
-    gap: 2,
+    gap: 3,
   },
   brandTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.ink,
-    lineHeight: 18,
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#0b1220',
+    letterSpacing: -0.5,
+    lineHeight: 25,
+  },
+  brandTitleAccent: {
+    color: COLORS.primary,
   },
   storeSelectorPill: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
     gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: COLORS.tealSoft,
+    backgroundColor: '#fae8d6',
     maxWidth: '100%',
   },
   storeSelectorText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
-    color: COLORS.teal,
+    color: COLORS.ink,
     flexShrink: 1,
   },
   bellButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: COLORS.background,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: '#f2e5d7',
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   bellBadge: {
     position: 'absolute',
-    top: 9,
-    right: 10,
-    width: 7,
-    height: 7,
+    top: 10,
+    right: 11,
+    width: 8,
+    height: 8,
     borderRadius: 4,
     backgroundColor: COLORS.primary,
   },
@@ -351,14 +360,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingTop: 6,
     paddingBottom: 24,
     gap: 14,
   },
   avatarCircle: {
     flex: 1,
     borderRadius: 22,
-    backgroundColor: COLORS.primarySoft,
+    backgroundColor: '#fde3cc',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -366,7 +376,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
   },
   avatarInitials: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '800',
     color: COLORS.primaryDark,
   },
@@ -375,33 +385,39 @@ const styles = StyleSheet.create({
   },
   bottomBar: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
+    alignItems: 'stretch',
+    justifyContent: 'space-between',
     paddingTop: 8,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     backgroundColor: COLORS.surface,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
   },
   tabItem: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     gap: 3,
+    paddingHorizontal: 2,
     paddingVertical: 2,
   },
   tabIconWrap: {
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabIconWrapActive: {
     backgroundColor: COLORS.primarySoft,
   },
   tabLabel: {
-    fontSize: 11,
+    fontSize: 10.5,
+    lineHeight: 13,
     fontWeight: '500',
     color: COLORS.muted,
+    textAlign: 'center',
   },
   tabLabelActive: {
     color: COLORS.primary,

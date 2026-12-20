@@ -449,6 +449,34 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
           authenticateAsync: async () => ({ success: false }),
         },
         'expo-status-bar': { StatusBar: () => null },
+        'expo-camera': {
+          CameraView: 'CameraView',
+          useCameraPermissions: () => [null, async () => ({ granted: false })],
+        },
+        'expo-image-picker': {
+          launchCameraAsync: async () => ({ canceled: true }),
+          launchImageLibraryAsync: async () => ({ canceled: true }),
+          requestCameraPermissionsAsync: async () => ({ granted: false }),
+          requestMediaLibraryPermissionsAsync: async () => ({ granted: false }),
+        },
+        'expo-document-picker': {
+          getDocumentAsync: async () => ({ canceled: true }),
+        },
+        'expo-image-manipulator': {
+          SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
+          ImageManipulator: { manipulate: () => ({ renderAsync: async () => ({ saveAsync: async () => ({ uri: '' }), release: () => {} }), release: () => {} }) },
+        },
+        'expo-file-system': {
+          File: class MockFile { constructor() { this.exists = false; this.size = 0; } info() { return { size: 0 }; } delete() {} },
+        },
+        'expo-print': {
+          printAsync: async () => {},
+          printToFileAsync: async () => ({ uri: 'file:///mock.pdf' }),
+        },
+        'expo-sharing': {
+          isAvailableAsync: async () => false,
+          shareAsync: async () => {},
+        },
         'react-native': rnStub,
         'react-native-safe-area-context': {
           SafeAreaProvider: ({ children }) => children,
@@ -508,6 +536,34 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
         '@react-native-async-storage/async-storage': asyncStorageMock,
         'expo-local-authentication': {},
         'expo-status-bar': { StatusBar: () => null },
+        'expo-camera': {
+          CameraView: 'CameraView',
+          useCameraPermissions: () => [null, async () => ({ granted: false })],
+        },
+        'expo-image-picker': {
+          launchCameraAsync: async () => ({ canceled: true }),
+          launchImageLibraryAsync: async () => ({ canceled: true }),
+          requestCameraPermissionsAsync: async () => ({ granted: false }),
+          requestMediaLibraryPermissionsAsync: async () => ({ granted: false }),
+        },
+        'expo-document-picker': {
+          getDocumentAsync: async () => ({ canceled: true }),
+        },
+        'expo-image-manipulator': {
+          SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
+          ImageManipulator: { manipulate: () => ({ renderAsync: async () => ({ saveAsync: async () => ({ uri: '' }), release: () => {} }), release: () => {} }) },
+        },
+        'expo-file-system': {
+          File: class MockFile { constructor() { this.exists = false; this.size = 0; } info() { return { size: 0 }; } delete() {} },
+        },
+        'expo-print': {
+          printAsync: async () => {},
+          printToFileAsync: async () => ({ uri: 'file:///mock.pdf' }),
+        },
+        'expo-sharing': {
+          isAvailableAsync: async () => false,
+          shareAsync: async () => {},
+        },
         'react-native': rnStub,
         'react-native-safe-area-context': {
           useSafeAreaInsets: () => ({ top: 24, bottom: 0, left: 0, right: 0 }),

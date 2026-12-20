@@ -16,7 +16,13 @@ import BillEditorView from '../components/billing/BillEditorView';
 import { canAccessBilling, classifyBillingError } from '../utils/billingHelpers';
 import { COLORS } from '../utils/theme';
 
-export default function BillingScreen({ entryIntent, onBackToDashboard }) {
+export default function BillingScreen({
+  entryIntent,
+  onBackToDashboard,
+  onStickyBarChange,
+  onScrollToY,
+  onScrollToEnd,
+}) {
   const { user, selectedStore, recordActivity } = useAuth();
   const hasBillingAccess = canAccessBilling(user);
   const currentStoreId = selectedStore?.id ? String(selectedStore.id) : null;
@@ -201,6 +207,20 @@ export default function BillingScreen({ entryIntent, onBackToDashboard }) {
     [currentStoreId, fetchDrafts]
   );
 
+  const handleDraftPosted = useCallback(() => {
+    fetchDrafts();
+  }, [fetchDrafts]);
+
+  const handleStartNewBillAfterPost = useCallback(() => {
+    setSelectionState((prev) => ({
+      storeId: currentStoreId,
+      draftId: null,
+      handledListNonce: prev.handledListNonce,
+    }));
+    fetchDrafts();
+    startNewDraftFlow();
+  }, [currentStoreId, fetchDrafts, startNewDraftFlow]);
+
   // Android hardware back handling
   useEffect(() => {
     if (!BackHandler || typeof BackHandler.addEventListener !== 'function') {
@@ -297,7 +317,12 @@ export default function BillingScreen({ entryIntent, onBackToDashboard }) {
         key={activeDraftId}
         draftId={activeDraftId}
         onBackToList={handleBackToList}
+        onStartNewBill={handleStartNewBillAfterPost}
+        onDraftPosted={handleDraftPosted}
         onRegisterBackHandler={handleRegisterEditorBack}
+        onStickyBarChange={onStickyBarChange}
+        onScrollToY={onScrollToY}
+        onScrollToEnd={onScrollToEnd}
       />
     );
   }

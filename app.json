@@ -7,9 +7,16 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Allow RetailA2Z to scan item barcodes and capture bill photos.",
+        "NSPhotoLibraryUsageDescription": "Allow RetailA2Z to select bill images for AI extraction."
+      }
     },
     "android": {
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -21,7 +28,25 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow RetailA2Z to scan item barcodes and QR codes.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow RetailA2Z to select bill images for AI extraction.",
+          "cameraPermission": "Allow RetailA2Z to photograph handwritten or printed bills.",
+          "microphonePermission": false
+        }
+      ],
+      "expo-document-picker",
+      "expo-sharing"
     ]
   }
 }

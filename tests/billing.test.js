@@ -279,6 +279,9 @@ function createRnStub({ appState = 'active' } = {}) {
     ScrollView: 'ScrollView',
     Modal: 'Modal',
     ActivityIndicator: 'ActivityIndicator',
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
+    Platform: { OS: 'android' },
+    Switch: 'Switch',
     AppState: {
       get currentState() {
         return currentAppState;
@@ -858,6 +861,40 @@ describe('a2zApp Phase 2 Billing Foundation', () => {
         'expo-constants': { default: { expoConfig: { extra: {} } }, expoConfig: { extra: {} } },
         'expo-secure-store': bSec,
         '@react-native-async-storage/async-storage': bAsync,
+        'expo-camera': {
+          CameraView: 'CameraView',
+          useCameraPermissions: () => [null, async () => ({ granted: false })],
+        },
+        'expo-image-picker': {
+          launchCameraAsync: async () => ({ canceled: true }),
+          launchImageLibraryAsync: async () => ({ canceled: true }),
+          requestCameraPermissionsAsync: async () => ({ granted: false }),
+          requestMediaLibraryPermissionsAsync: async () => ({ granted: false }),
+        },
+        'expo-document-picker': {
+          getDocumentAsync: async () => ({ canceled: true }),
+        },
+        'expo-image-manipulator': {
+          SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
+          ImageManipulator: { manipulate: () => ({ renderAsync: async () => ({ saveAsync: async () => ({ uri: '' }), release: () => {} }), release: () => {} }) },
+        },
+        'expo-file-system': {
+          File: class MockFile { constructor() { this.exists = false; this.size = 0; } info() { return { size: 0 }; } delete() {} },
+        },
+        'expo-print': {
+          printAsync: async () => {},
+          printToFileAsync: async () => ({ uri: 'file:///mock.pdf' }),
+        },
+        'expo-sharing': {
+          isAvailableAsync: async () => false,
+          shareAsync: async () => {},
+        },
+        '../../api/itemApi': {
+          itemApi: { scanItem: async () => ({ data: {} }) },
+        },
+        '../../api/salesApi': {
+          salesApi: { getInvoiceById: async () => ({ data: {} }) },
+        },
         '../../hooks/useAuth': {
           useAuth: () => ({
             selectedStore: { id: 's1', name: 'Main Store' },
@@ -877,6 +914,11 @@ describe('a2zApp Phase 2 Billing Foundation', () => {
             hasPendingApproval: false,
             toast: null,
             reloadDraft: async () => {},
+            extractFromFile: async () => ({ success: true }),
+            requestDiscount: async () => ({ success: true }),
+            cancelDiscount: async () => ({ success: true }),
+            requestCreditOverride: async () => ({ success: true }),
+            cancelCreditOverride: async () => ({ success: true }),
             discardDraft: async () => {
               discardedOnExit.push({ id: currentMockDraft.id, version: currentMockDraft.version });
               return { success: true };
@@ -950,6 +992,40 @@ describe('a2zApp Phase 2 Billing Foundation', () => {
         'expo-constants': { default: { expoConfig: { extra: {} } }, expoConfig: { extra: {} } },
         'expo-secure-store': bSec,
         '@react-native-async-storage/async-storage': bAsync,
+        'expo-camera': {
+          CameraView: 'CameraView',
+          useCameraPermissions: () => [null, async () => ({ granted: false })],
+        },
+        'expo-image-picker': {
+          launchCameraAsync: async () => ({ canceled: true }),
+          launchImageLibraryAsync: async () => ({ canceled: true }),
+          requestCameraPermissionsAsync: async () => ({ granted: false }),
+          requestMediaLibraryPermissionsAsync: async () => ({ granted: false }),
+        },
+        'expo-document-picker': {
+          getDocumentAsync: async () => ({ canceled: true }),
+        },
+        'expo-image-manipulator': {
+          SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
+          ImageManipulator: { manipulate: () => ({ renderAsync: async () => ({ saveAsync: async () => ({ uri: '' }), release: () => {} }), release: () => {} }) },
+        },
+        'expo-file-system': {
+          File: class MockFile { constructor() { this.exists = false; this.size = 0; } info() { return { size: 0 }; } delete() {} },
+        },
+        'expo-print': {
+          printAsync: async () => {},
+          printToFileAsync: async () => ({ uri: 'file:///mock.pdf' }),
+        },
+        'expo-sharing': {
+          isAvailableAsync: async () => false,
+          shareAsync: async () => {},
+        },
+        '../../api/itemApi': {
+          itemApi: { scanItem: async () => ({ data: {} }) },
+        },
+        '../../api/salesApi': {
+          salesApi: { getInvoiceById: async () => ({ data: {} }) },
+        },
         '../../hooks/useAuth': {
           useAuth: () => ({
             selectedStore: { id: 's1', name: 'Main Store' },
@@ -993,6 +1069,11 @@ describe('a2zApp Phase 2 Billing Foundation', () => {
             hasPendingApproval: false,
             toast: null,
             reloadDraft: async () => {},
+            extractFromFile: async () => ({ success: true }),
+            requestDiscount: async () => ({ success: true }),
+            cancelDiscount: async () => ({ success: true }),
+            requestCreditOverride: async () => ({ success: true }),
+            cancelCreditOverride: async () => ({ success: true }),
             discardDraft: async () => {
               nonEmptyDiscardCalls += 1;
             },
@@ -1012,6 +1093,18 @@ describe('a2zApp Phase 2 Billing Foundation', () => {
 
     try {
       const BillEditorView = editorLoader.exports.default;
+      function findByType(node, targetType) {
+        if (!node || typeof node !== 'object') return null;
+        if (Array.isArray(node)) {
+          for (const item of node) {
+            const match = findByType(item, targetType);
+            if (match) return match;
+          }
+          return null;
+        }
+        if (node.type === targetType) return node;
+        return findByType(node.props?.children, targetType);
+      }
       let registeredExit = null;
       let exitedNonEmpty = false;
       const tree = editorHarness.mount(BillEditorView, {
@@ -1023,21 +1116,40 @@ describe('a2zApp Phase 2 Billing Foundation', () => {
           registeredExit = fn;
         },
       });
-      const texts = [];
-      (function collectText(node) {
-        if (typeof node === 'string' || typeof node === 'number') {
-          texts.push(String(node));
-          return;
-        }
-        if (Array.isArray(node)) return node.forEach(collectText);
-        if (node && typeof node === 'object') collectText(node.props?.children);
-      })(tree);
+      const ReviewLines = editorLoader.load('src/components/billing/ReviewLines.jsx').default;
+      const BillSummaryCard = editorLoader.load('src/components/billing/BillSummaryCard.jsx').default;
+      const reviewEl = findByType(tree, ReviewLines);
+      const summaryEl = findByType(tree, BillSummaryCard);
+      assert.ok(reviewEl, 'BillEditorView must render ReviewLines');
+      assert.ok(summaryEl, 'BillEditorView must render BillSummaryCard');
 
-      const joined = texts.join(' | ');
-      assert.ok(joined.includes('₹110.00'), 'Grand total should be visible to salesman');
-      assert.ok(!joined.includes('₹55.00'), 'Unit rate must stay hidden for salesman');
-      assert.ok(!joined.includes('93.22'), 'Subtotal must stay hidden for salesman');
-      assert.ok(!joined.includes('16.78'), 'Tax breakup must stay hidden for salesman');
+      const reviewHarness = createHookHarness();
+      const summaryHarness = createHookHarness();
+      try {
+        const reviewTree = reviewHarness.mount(ReviewLines, reviewEl.props);
+        const summaryTree = summaryHarness.mount(BillSummaryCard, summaryEl.props);
+
+        const texts = [];
+        function collectText(node) {
+          if (typeof node === 'string' || typeof node === 'number') {
+            texts.push(String(node));
+            return;
+          }
+          if (Array.isArray(node)) return node.forEach(collectText);
+          if (node && typeof node === 'object') collectText(node.props?.children);
+        }
+        collectText(reviewTree);
+        collectText(summaryTree);
+
+        const joined = texts.join(' | ');
+        assert.ok(joined.includes('₹110.00'), 'Grand total should be visible to salesman');
+        assert.ok(!joined.includes('₹55.00'), 'Unit rate must stay hidden for salesman');
+        assert.ok(!joined.includes('93.22'), 'Subtotal must stay hidden for salesman');
+        assert.ok(!joined.includes('16.78'), 'Tax breakup must stay hidden for salesman');
+      } finally {
+        reviewHarness.unmount();
+        summaryHarness.unmount();
+      }
 
       await registeredExit?.();
       assert.equal(exitedNonEmpty, true);

@@ -8,6 +8,7 @@ import BiometricLockScreen from './src/components/BiometricLockScreen';
 import { AuthProvider } from './src/context/AuthContext';
 import { useAuth } from './src/hooks/useAuth';
 import BillingScreen from './src/screens/BillingScreen';
+import BillStickyBar from './src/components/billing/BillStickyBar';
 import DashboardScreen from './src/screens/DashboardScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import ModulePlaceholderScreen from './src/screens/ModulePlaceholderScreen';
@@ -24,7 +25,9 @@ function AuthenticatedWorkspace() {
   const { user } = useAuth();
   const [activeScreen, setActiveScreen] = useState('dashboard');
   const [billingIntent, setBillingIntent] = useState(null);
+  const [billingStickyBar, setBillingStickyBar] = useState(null);
   const billingIntentSeqRef = useRef(0);
+  const shellScrollRef = useRef(null);
 
   const visibleTabs = getVisibleTabsForUser(user);
   const visibleWorkspaceModules = getVisibleWorkspaceModulesForUser(user);
@@ -40,6 +43,7 @@ function AuthenticatedWorkspace() {
       });
     } else {
       setBillingIntent(null);
+      setBillingStickyBar(null);
     }
     setActiveScreen(tabKey);
   };
@@ -59,6 +63,13 @@ function AuthenticatedWorkspace() {
       <BillingScreen
         entryIntent={billingIntent}
         onBackToDashboard={() => navigateToScreen('dashboard')}
+        onStickyBarChange={setBillingStickyBar}
+        onScrollToY={(y) => {
+          shellScrollRef.current?.scrollTo?.({ y: Math.max(0, Number(y) || 0), animated: true });
+        }}
+        onScrollToEnd={() => {
+          shellScrollRef.current?.scrollToEnd?.({ animated: true });
+        }}
       />
     );
   } else {
@@ -76,6 +87,12 @@ function AuthenticatedWorkspace() {
       activeScreen={resolvedScreen}
       onSelectTab={(tabKey) => navigateToScreen(tabKey)}
       onOpenProfile={() => navigateToScreen('profile')}
+      scrollRef={shellScrollRef}
+      stickyFooter={
+        resolvedScreen === 'billing' && billingStickyBar ? (
+          <BillStickyBar {...billingStickyBar} />
+        ) : null
+      }
     >
       {body}
     </AppShell>

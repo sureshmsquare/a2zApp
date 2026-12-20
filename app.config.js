@@ -53,6 +53,30 @@ function resolveConfiguredApiBaseUrl() {
   );
 }
 
+function mergePlugins(basePlugins = [], overrides = []) {
+  const getPluginName = (entry) => (Array.isArray(entry) ? entry[0] : entry);
+  const overrideMap = new Map(overrides.map((entry) => [getPluginName(entry), entry]));
+  const result = [];
+  const seen = new Set();
+
+  for (const entry of basePlugins) {
+    const name = getPluginName(entry);
+    if (seen.has(name)) continue;
+    seen.add(name);
+    result.push(overrideMap.has(name) ? overrideMap.get(name) : entry);
+  }
+
+  for (const entry of overrides) {
+    const name = getPluginName(entry);
+    if (!seen.has(name)) {
+      seen.add(name);
+      result.push(entry);
+    }
+  }
+
+  return result;
+}
+
 export default ({ config }) => {
   const apiBaseUrl = resolveConfiguredApiBaseUrl();
 
@@ -72,7 +96,7 @@ export default ({ config }) => {
           'Allow RetailA2Z to unlock your workspace using Face ID.',
       },
     },
-    plugins: [
+    plugins: mergePlugins(config.plugins || [], [
       'expo-font',
       [
         'expo-secure-store',
@@ -86,6 +110,6 @@ export default ({ config }) => {
           faceIDPermission: 'Allow RetailA2Z to unlock your workspace using Face ID.',
         },
       ],
-    ],
+    ]),
   };
 };

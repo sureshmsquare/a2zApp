@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,6 +27,8 @@ export default function AppShell({
   activeScreen,
   onSelectTab,
   onOpenProfile,
+  scrollRef = null,
+  stickyFooter = null,
   children,
 }) {
   const insets = useSafeAreaInsets();
@@ -129,15 +133,23 @@ export default function AppShell({
         </Pressable>
       </View>
 
-      {/* Scrollable Middle Body Only */}
-      <ScrollView
+      {/* Scrollable Middle Body + Optional Sticky Footer Above Bottom Bar */}
+      <KeyboardAvoidingView
         style={styles.scrollBody}
-        contentContainerStyle={styles.scrollContent}
-        onScrollBeginDrag={recordActivity}
-        showsVerticalScrollIndicator={false}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {children}
-      </ScrollView>
+        <ScrollView
+          ref={scrollRef}
+          style={styles.scrollBody}
+          contentContainerStyle={styles.scrollContent}
+          onScrollBeginDrag={recordActivity}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {children}
+        </ScrollView>
+        {stickyFooter}
+      </KeyboardAvoidingView>
 
       {/* Fixed Bottom Tab Bar */}
       <View

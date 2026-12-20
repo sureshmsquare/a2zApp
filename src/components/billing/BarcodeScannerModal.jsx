@@ -1,0 +1,654 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import { Ionicons } from '@expo/vector-icons';
+import { useAuth } from '../../hooks/useAuth';
+import { itemApi } from '../../api/itemApi';
+import { classifyBillingError } from '../../utils/billingHelpers';
+import { COLORS } from '../../utils/theme';
+
+const SCAN_COOLDOWN_MS = 1800;
+const SUPPORTED_BARCODE_TYPES = [
+  'ean13',
+  'ean8',
+  'upc_a',
+  'upc_e',
+  'code128',
+  'code39',
+  'code93',
+  'qr',
+  'itf14',
+  'codabar',
+  'datamatrix',
+  'pdf417',
+  'aztec',
+];
+
+export default function BarcodeScannerModal({
+  visible,
+  onClose,
+  onAddScannedItem,
+  disabled = false,
+}) {
+  const { recordActivity } = useAuth();
+  const [permission, requestPermission] = useCameraPermissions();
+  const [appState, setAppState] = useState(() => AppState?.currentState || 'active');
+
+  const [torchOn, setTorchOn] = useState(false);
+  const [continuousMode, setContinuousMode] = useState(true);
+  const [manualCode, setManualCode] = useState('');
+  const [processingCode, setProcessingCode] = useState('');
+  const [scanStatus, setScanStatus] = useState(null); // { type: 'success' | 'error' | 'warning', message }
+  const [scannedCount, setScannedCount] = useState(0);
+
+  const inFlightRef = useRef(false);
+  const lastScanRef = useRef({ code: '', at: 0 });
+  const isMountedRef = useRef(true);
+  const visibleRef = useRef(visible);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    visibleRef.current = visible;
+    if (!visible) {
+      inFlightRef.current = false;
+      lastScanRef.current = { code: '', at: 0 };
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    if (!AppState || typeof AppState.addEventListener !== 'function') {
+      return undefined;
+    }
+    const sub = AppState.addEventListener('change', (nextState) => {
+      setAppState(nextState || 'active');
+    });
+    return () => {
+      sub?.remove?.();
+    };
+  }, []);
+
+  const handleClose = useCallback(() => {
+    inFlightRef.current = false;
+    lastScanRef.current = { code: '', at: 0 };
+    setTorchOn(false);
+    setProcessingCode('');
+    setScanStatus(null);
+    setManualCode('');
+    setScannedCount(0);
+    onClose?.();
+  }, [onClose]);
+
+  const processBarcodeValue = useCallback(
+    async (rawCode, { fromCamera = false } = {}) => {
+      const cleanCode = String(rawCode || '').trim();
+      if (!cleanCode || disabled || inFlightRef.current || !visibleRef.current) {
+        return;
+      }
+
+      const now = Date.now();
+      if (
+        fromCamera &&
+        lastScanRef.current.code === cleanCode &&
+        now - lastScanRef.current.at < SCAN_COOLDOWN_MS
+      ) {
+        return;
+      }
+
+      inFlightRef.current = true;
+      lastScanRef.current = { code: cleanCode, at: now };
+      setProcessingCode(cleanCode);
+      setScanStatus(null);
+      recordActivity?.();
+
+      try {
+        const scanRes = await itemApi.scanItem(cleanCode);
+        const item = scanRes?.data || scanRes?.item;
+        const itemId = item?._id || item?.id || item?.itemId;
+
+        if (!itemId) {
+          if (isMountedRef.current) {
+            setScanStatus({
+              type: 'error',
+              message: `No active item found for code "${cleanCode}".`,
+            });
+          }
+          return;
+        }
+
+        if (item.isActive === false) {
+          if (isMountedRef.current) {
+            setScanStatus({
+              type: 'error',
+              message: `Item "${item.name || cleanCode}" is inactive and cannot be billed.`,
+            });
+          }
+          return;
+        }
+
+        const addRes = await onAddScannedItem?.({
+          itemId,
+          quantity: 1,
+          unitType: 'UNIT',
+        });
+
+        if (!isMountedRef.current) return;
+
+        if (addRes?.success === false) {
+          setScanStatus({
+            type: 'error',
+            message: addRes?.message || 'Unable to add scanned item to draft.',
+          });
+          return;
+        }
+
+        const actionLabel = addRes?.mergedInto ? 'Incremented' : 'Added';
+        setScannedCount((prev) => prev + 1);
+        setScanStatus({
+          type: 'success',
+          message: `${actionLabel} ${item.name || cleanCode} (+1)`,
+        });
+        if (!fromCamera) {
+          setManualCode('');
+        }
+
+        if (!continuousMode) {
+          handleClose();
+        }
+      } catch (err) {
+        const classified = classifyBillingError(
+          err,
+          `No active item found for code "${cleanCode}".`
+        );
+        if (isMountedRef.current) {
+          setScanStatus({
+            type: 'error',
+            message: classified.message,
+          });
+        }
+      } finally {
+        inFlightRef.current = false;
+        if (isMountedRef.current) {
+          setProcessingCode('');
+        }
+      }
+    },
+    [continuousMode, disabled, handleClose, onAddScannedItem, recordActivity]
+  );
+
+  const handleCameraBarcodeScanned = useCallback(
+    (result) => {
+      const code = result?.data;
+      if (!code) return;
+      processBarcodeValue(code, { fromCamera: true });
+    },
+    [processBarcodeValue]
+  );
+
+  const isAppActive = appState === 'active';
+  const hasPermission = Boolean(permission?.granted);
+  const canRenderCamera = Boolean(visible && isAppActive && hasPermission);
+
+  return (
+    <Modal
+      visible={Boolean(visible)}
+      transparent
+      animationType="slide"
+      onRequestClose={handleClose}
+    >
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.backdrop}
+      >
+        <View style={styles.sheet}>
+          {/* Header */}
+          <View style={styles.header}>
+            <View style={styles.headerLeft}>
+              <View style={styles.headerIcon}>
+                <Ionicons name="barcode-outline" size={20} color={COLORS.primary} />
+              </View>
+              <View>
+                <Text style={styles.title}>Scan Barcode / QR</Text>
+                <Text style={styles.subtitle}>
+                  {scannedCount > 0
+                    ? `${scannedCount} scanned this session`
+                    : 'Scan product barcode or enter code manually'}
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={handleClose}
+              hitSlop={8}
+              accessibilityLabel="Close barcode scanner"
+            >
+              <Ionicons name="close" size={22} color={COLORS.muted} />
+            </Pressable>
+          </View>
+
+          <ScrollView
+            style={styles.body}
+            contentContainerStyle={styles.bodyContent}
+            keyboardShouldPersistTaps="handled"
+          >
+            {/* Continuous Mode + Torch Bar */}
+            <View style={styles.controlsBar}>
+              <View style={styles.switchGroup}>
+                <Text style={styles.switchLabel}>Continuous scan</Text>
+                <Switch
+                  value={continuousMode}
+                  onValueChange={setContinuousMode}
+                  trackColor={{ false: '#cbd5e1', true: '#fdba74' }}
+                  thumbColor={continuousMode ? COLORS.primary : '#f8fafc'}
+                />
+              </View>
+
+              {hasPermission ? (
+                <Pressable
+                  onPress={() => setTorchOn((prev) => !prev)}
+                  style={[styles.torchBtn, torchOn && styles.torchBtnActive]}
+                >
+                  <Ionicons
+                    name={torchOn ? 'flashlight' : 'flashlight-outline'}
+                    size={16}
+                    color={torchOn ? COLORS.primaryDark : COLORS.text}
+                  />
+                  <Text style={styles.torchText}>{torchOn ? 'Flash On' : 'Flash'}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            {/* Camera Preview Viewport */}
+            <View style={styles.cameraBox}>
+              {!hasPermission ? (
+                <View style={styles.permissionBox}>
+                  <Ionicons name="camera-outline" size={32} color={COLORS.primary} />
+                  <Text style={styles.permissionTitle}>
+                    Camera permission is needed to scan barcodes
+                  </Text>
+                  <Text style={styles.permissionSubtitle}>
+                    {permission?.canAskAgain === false
+                      ? 'Camera access was denied in system settings. Enable it in Settings or enter barcode manually below.'
+                      : 'Grant camera access to scan EAN-13, Code128, UPC, or QR codes.'}
+                  </Text>
+                  {permission?.canAskAgain !== false ? (
+                    <Pressable
+                      onPress={() => requestPermission?.()}
+                      style={({ pressed }) => [styles.grantBtn, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.grantBtnText}>Enable Camera</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : !isAppActive ? (
+                <View style={styles.permissionBox}>
+                  <Ionicons name="pause-circle-outline" size={30} color={COLORS.muted} />
+                  <Text style={styles.permissionSubtitle}>
+                    Camera paused while app is in background.
+                  </Text>
+                </View>
+              ) : canRenderCamera ? (
+                <CameraView
+                  style={styles.cameraView}
+                  facing="back"
+                  enableTorch={torchOn}
+                  barcodeScannerSettings={{ barcodeTypes: SUPPORTED_BARCODE_TYPES }}
+                  onBarcodeScanned={
+                    processingCode ? undefined : handleCameraBarcodeScanned
+                  }
+                >
+                  <View style={styles.reticleOverlay}>
+                    <View style={styles.reticleFrame} />
+                    <Text style={styles.reticleHint}>
+                      {processingCode
+                        ? `Checking ${processingCode}...`
+                        : 'Align barcode inside frame'}
+                    </Text>
+                  </View>
+                </CameraView>
+              ) : null}
+            </View>
+
+            {/* Scan Feedback Banner */}
+            {scanStatus ? (
+              <View
+                style={[
+                  styles.statusBanner,
+                  scanStatus.type === 'success' ? styles.statusSuccess : styles.statusError,
+                ]}
+              >
+                <Ionicons
+                  name={
+                    scanStatus.type === 'success'
+                      ? 'checkmark-circle-outline'
+                      : 'alert-circle-outline'
+                  }
+                  size={17}
+                  color={scanStatus.type === 'success' ? COLORS.success : COLORS.error}
+                />
+                <Text
+                  style={[
+                    styles.statusText,
+                    { color: scanStatus.type === 'success' ? COLORS.success : COLORS.error },
+                  ]}
+                >
+                  {scanStatus.message}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Manual Barcode Entry Fallback */}
+            <View style={styles.manualCard}>
+              <Text style={styles.manualLabel}>Manual barcode / product code</Text>
+              <View style={styles.manualRow}>
+                <TextInput
+                  editable={!disabled && !processingCode}
+                  value={manualCode}
+                  onChangeText={setManualCode}
+                  placeholder="Enter barcode or product code..."
+                  placeholderTextColor={COLORS.subtle}
+                  style={styles.manualInput}
+                  autoCorrect={false}
+                  autoCapitalize="characters"
+                  returnKeyType="go"
+                  onSubmitEditing={() => processBarcodeValue(manualCode, { fromCamera: false })}
+                />
+                <Pressable
+                  disabled={disabled || !manualCode.trim() || Boolean(processingCode)}
+                  onPress={() => processBarcodeValue(manualCode, { fromCamera: false })}
+                  style={({ pressed }) => [
+                    styles.manualBtn,
+                    pressed && styles.pressed,
+                    (disabled || !manualCode.trim() || Boolean(processingCode)) &&
+                      styles.disabled,
+                  ]}
+                >
+                  {processingCode ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Text style={styles.manualBtnText}>Add</Text>
+                  )}
+                </Pressable>
+              </View>
+            </View>
+          </ScrollView>
+
+          <View style={styles.footer}>
+            <Pressable
+              onPress={handleClose}
+              style={({ pressed }) => [styles.doneBtn, pressed && styles.pressed]}
+            >
+              <Text style={styles.doneBtnText}>Done</Text>
+            </Pressable>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.56)',
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    maxHeight: '92%',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  headerIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: COLORS.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: {
+    fontSize: 16.5,
+    fontWeight: '800',
+    color: COLORS.ink,
+  },
+  subtitle: {
+    fontSize: 12,
+    color: COLORS.muted,
+  },
+  body: {
+    flexGrow: 0,
+  },
+  bodyContent: {
+    padding: 16,
+    gap: 12,
+  },
+  controlsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  switchGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  switchLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  torchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.background,
+  },
+  torchBtnActive: {
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primary,
+  },
+  torchText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  cameraBox: {
+    height: 220,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#0f172a',
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+  },
+  cameraView: {
+    flex: 1,
+  },
+  reticleOverlay: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.22)',
+    gap: 10,
+  },
+  reticleFrame: {
+    width: '74%',
+    height: 110,
+    borderWidth: 2,
+    borderColor: COLORS.primary,
+    borderRadius: 14,
+    backgroundColor: 'transparent',
+  },
+  reticleHint: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#ffffff',
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  permissionBox: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  permissionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.ink,
+    textAlign: 'center',
+  },
+  permissionSubtitle: {
+    fontSize: 12.5,
+    color: COLORS.muted,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  grantBtn: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 15,
+    paddingVertical: 9,
+    borderRadius: 10,
+    marginTop: 4,
+  },
+  grantBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  statusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  statusSuccess: {
+    backgroundColor: COLORS.successBg,
+    borderColor: COLORS.successBorder,
+  },
+  statusError: {
+    backgroundColor: COLORS.errorBg,
+    borderColor: COLORS.errorBorder,
+  },
+  statusText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  manualCard: {
+    backgroundColor: COLORS.background,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 12,
+    gap: 8,
+  },
+  manualLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  manualRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  manualInput: {
+    flex: 1,
+    height: 42,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    fontSize: 13.5,
+    color: COLORS.ink,
+  },
+  manualBtn: {
+    minWidth: 74,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  manualBtnText: {
+    color: '#ffffff',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  footer: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    alignItems: 'flex-end',
+  },
+  doneBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 9,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+  },
+  doneBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  pressed: {
+    opacity: 0.78,
+  },
+  disabled: {
+    opacity: 0.48,
+  },
+});
+

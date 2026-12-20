@@ -93,7 +93,7 @@ export default function DashboardScreen({ workspaceModules, onNavigateTab }) {
               onPress={() => {
                 recordActivity();
                 if (onNavigateTab) {
-                  onNavigateTab('billing');
+                  onNavigateTab('billing', { openNewDraft: true });
                 }
               }}
               style={({ pressed }) => [

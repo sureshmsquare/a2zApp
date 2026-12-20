@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -7,6 +7,7 @@ import AppShell from './src/components/AppShell';
 import BiometricLockScreen from './src/components/BiometricLockScreen';
 import { AuthProvider } from './src/context/AuthContext';
 import { useAuth } from './src/hooks/useAuth';
+import BillingScreen from './src/screens/BillingScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import ModulePlaceholderScreen from './src/screens/ModulePlaceholderScreen';
@@ -22,6 +23,8 @@ import { COLORS } from './src/utils/theme';
 function AuthenticatedWorkspace() {
   const { user } = useAuth();
   const [activeScreen, setActiveScreen] = useState('dashboard');
+  const [billingIntent, setBillingIntent] = useState(null);
+  const billingIntentSeqRef = useRef(0);
 
   const visibleTabs = getVisibleTabsForUser(user);
   const visibleWorkspaceModules = getVisibleWorkspaceModulesForUser(user);
@@ -29,21 +32,40 @@ function AuthenticatedWorkspace() {
   const resolvedScreen =
     activeScreen === 'profile' ? 'profile' : matchedModule?.key || visibleTabs[0].key;
 
+  const navigateToScreen = (tabKey, navOptions = {}) => {
+    if (tabKey === 'billing') {
+      setBillingIntent({
+        mode: navOptions?.openNewDraft ? 'new-draft' : 'list',
+        nonce: ++billingIntentSeqRef.current,
+      });
+    } else {
+      setBillingIntent(null);
+    }
+    setActiveScreen(tabKey);
+  };
+
   let body = null;
   if (resolvedScreen === 'profile') {
-    body = <ProfileScreen onBack={() => setActiveScreen('dashboard')} />;
+    body = <ProfileScreen onBack={() => navigateToScreen('dashboard')} />;
   } else if (resolvedScreen === 'dashboard') {
     body = (
       <DashboardScreen
         workspaceModules={visibleWorkspaceModules}
-        onNavigateTab={(tabKey) => setActiveScreen(tabKey)}
+        onNavigateTab={navigateToScreen}
+      />
+    );
+  } else if (resolvedScreen === 'billing') {
+    body = (
+      <BillingScreen
+        entryIntent={billingIntent}
+        onBackToDashboard={() => navigateToScreen('dashboard')}
       />
     );
   } else {
     body = (
       <ModulePlaceholderScreen
         tab={matchedModule || visibleTabs[0]}
-        onBackToDashboard={() => setActiveScreen('dashboard')}
+        onBackToDashboard={() => navigateToScreen('dashboard')}
       />
     );
   }
@@ -52,8 +74,8 @@ function AuthenticatedWorkspace() {
     <AppShell
       tabs={visibleTabs}
       activeScreen={resolvedScreen}
-      onSelectTab={(tabKey) => setActiveScreen(tabKey)}
-      onOpenProfile={() => setActiveScreen('profile')}
+      onSelectTab={(tabKey) => navigateToScreen(tabKey)}
+      onOpenProfile={() => navigateToScreen('profile')}
     >
       {body}
     </AppShell>

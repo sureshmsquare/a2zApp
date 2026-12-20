@@ -29,6 +29,8 @@ export function emitUnauthorizedEvent(reason = 'session_expired') {
   });
 }
 
+export const DEFAULT_API_TIMEOUT_MS = 15000;
+
 function setHeader(headers, key, value) {
   if (!headers) return;
   if (typeof headers.set === 'function') {
@@ -38,7 +40,49 @@ function setHeader(headers, key, value) {
   }
 }
 
+function getHeader(headers, key) {
+  if (!headers) return undefined;
+  if (typeof headers.get === 'function') {
+    return headers.get(key);
+  }
+  const lower = String(key).toLowerCase();
+  const matchedKey = Object.keys(headers).find((k) => k.toLowerCase() === lower);
+  return matchedKey ? headers[matchedKey] : undefined;
+}
+
+function deleteHeader(headers, key) {
+  if (!headers) return;
+  if (typeof headers.setContentType === 'function' && String(key).toLowerCase() === 'content-type') {
+    headers.setContentType(false);
+  }
+  if (typeof headers.delete === 'function') {
+    headers.delete(key);
+    headers.delete(String(key).toLowerCase());
+  }
+  const lower = String(key).toLowerCase();
+  for (const existingKey of Object.keys(headers)) {
+    if (existingKey.toLowerCase() === lower) {
+      delete headers[existingKey];
+    }
+  }
+}
+
+export function isFormDataPayload(data) {
+  if (!data || typeof data !== 'object') return false;
+  if (typeof FormData !== 'undefined' && data instanceof FormData) return true;
+  if (typeof data.append === 'function' && typeof data.getParts === 'function') return true;
+  if (typeof data.append === 'function' && Array.isArray(data._parts)) return true;
+  return Object.prototype.toString.call(data) === '[object FormData]';
+}
+
 export function normalizeApiError(error) {
+  if (error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError') {
+    const wrapped = new Error('Request canceled');
+    wrapped.code = 'ERR_CANCELED';
+    wrapped.isCanceled = true;
+    return wrapped;
+  }
+
   if (error?.response) {
     const data = error.response.data;
     const message =
@@ -55,7 +99,9 @@ export function normalizeApiError(error) {
   }
 
   if (error?.code === 'ECONNABORTED') {
-    return new Error('Request timed out. Please check your connection and try again.');
+    const wrapped = new Error('Request timed out. Please check your connection and try again.');
+    wrapped.code = 'ECONNABORTED';
+    return wrapped;
   }
 
   if (error?.request) {
@@ -67,7 +113,7 @@ export function normalizeApiError(error) {
 
 export const api = createAxios({
   baseURL: API_BASE_URL,
-  timeout: 15000,
+  timeout: DEFAULT_API_TIMEOUT_MS,
   headers: {
     'Content-Type': 'application/json',
     Accept: 'application/json',
@@ -79,13 +125,23 @@ api.interceptors.request.use(
     config.headers = config.headers || {};
 
     const token = await getAccessToken();
-    if (token) {
+    if (token && !getHeader(config.headers, 'Authorization')) {
       setHeader(config.headers, 'Authorization', `Bearer ${token}`);
     }
 
-    const storeId = await getActiveStoreId();
-    if (storeId) {
-      setHeader(config.headers, 'x-store-id', String(storeId));
+    if (!getHeader(config.headers, 'x-store-id')) {
+      const storeId = await getActiveStoreId();
+      if (storeId) {
+        setHeader(config.headers, 'x-store-id', String(storeId));
+      }
+    }
+
+    if (isFormDataPayload(config.data)) {
+      const currentCt = getHeader(config.headers, 'Content-Type');
+      if (!currentCt || !String(currentCt).toLowerCase().includes('boundary=')) {
+        // Clear static application/json or bare multipart header so Axios/RN sets the exact boundary
+        deleteHeader(config.headers, 'Content-Type');
+      }
     }
 
     return config;
@@ -117,13 +173,36 @@ api.interceptors.response.use(
 );
 
 export async function apiRequest(endpoint, options = {}) {
-  const response = await api({
+  let payload = options.data;
+  if (payload === undefined && options.body !== undefined) {
+    if (typeof options.body === 'string') {
+      try {
+        payload = JSON.parse(options.body);
+      } catch {
+        payload = options.body;
+      }
+    } else {
+      payload = options.body;
+    }
+  }
+
+  const requestConfig = {
     url: endpoint,
     method: options.method || 'GET',
-    data: options.data,
+    data: payload,
     params: options.params,
     headers: options.headers,
-  });
+  };
+
+  if (typeof options.timeout === 'number' && Number.isFinite(options.timeout) && options.timeout > 0) {
+    requestConfig.timeout = options.timeout;
+  }
+
+  if (options.signal) {
+    requestConfig.signal = options.signal;
+  }
+
+  const response = await api(requestConfig);
   return response.data;
 }
 

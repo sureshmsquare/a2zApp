@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -6,6 +6,7 @@ import ActivityTracker from './src/components/ActivityTracker';
 import AppShell from './src/components/AppShell';
 import BiometricLockScreen from './src/components/BiometricLockScreen';
 import { approvalsApi } from './src/api/approvalsApi';
+import { dashboardApi } from './src/api/dashboardApi';
 import { AuthProvider } from './src/context/AuthContext';
 import { useAuth } from './src/hooks/useAuth';
 import { useLeaveGuard } from './src/hooks/useLeaveGuard';
@@ -13,6 +14,8 @@ import ApprovalsScreen from './src/screens/ApprovalsScreen';
 import { ApprovalsStickyBar } from './src/components/approvals/ApprovalsUi';
 import BillingScreen from './src/screens/BillingScreen';
 import BillStickyBar from './src/components/billing/BillStickyBar';
+import CollectionsScreen from './src/screens/CollectionsScreen';
+import { CollectionsStickyBar } from './src/components/collections/CollectionsUi';
 import DashboardScreen from './src/screens/DashboardScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import ModulePlaceholderScreen from './src/screens/ModulePlaceholderScreen';
@@ -27,6 +30,7 @@ import {
   getVisibleTabsForUser,
   getVisibleWorkspaceModulesForUser,
 } from './src/utils/navigationTabs';
+import { getDashboardAccessScope, normalizeDashboardMetrics } from './src/utils/dashboardModel';
 import { COLORS } from './src/utils/theme';
 
 function AuthenticatedWorkspace() {
@@ -42,8 +46,19 @@ function AuthenticatedWorkspace() {
   const [settingsStickyBar, setSettingsStickyBar] = useState(null);
   const [approvalsRefreshConfig, setApprovalsRefreshConfig] = useState(null);
   const [approvalsStickyBar, setApprovalsStickyBar] = useState(null);
+  const [collectionsRefreshConfig, setCollectionsRefreshConfig] = useState(null);
+  const [collectionsStickyBar, setCollectionsStickyBar] = useState(null);
   const [approvalsBadgeNonce, setApprovalsBadgeNonce] = useState(0);
   const [approvalsCountState, setApprovalsCountState] = useState({ storeId: null, count: 0 });
+  const [dashboardRefreshNonce, setDashboardRefreshNonce] = useState(0);
+  const [dashboardFetchState, setDashboardFetchState] = useState({
+    storeId: null,
+    role: null,
+    data: null,
+    loading: false,
+    error: false,
+  });
+  const dashboardSeqRef = useRef(0);
   const billingIntentSeqRef = useRef(0);
   const salesIntentSeqRef = useRef(0);
   const shellScrollRef = useRef(null);
@@ -95,6 +110,95 @@ function AuthenticatedWorkspace() {
       ? approvalsCountState.count
       : 0;
 
+  const dashboardScope = getDashboardAccessScope(user);
+  const normalizedUserRole = String(user?.role || '').trim().toLowerCase();
+  const shouldFetchDashboardMetrics =
+    resolvedScreen === 'dashboard' &&
+    dashboardScope.canFetch &&
+    Boolean(currentStoreId);
+
+  useEffect(() => {
+    if (!shouldFetchDashboardMetrics) {
+      return undefined;
+    }
+
+    let active = true;
+    const reqSeq = ++dashboardSeqRef.current;
+    const reqStoreId = currentStoreId;
+    const reqRole = normalizedUserRole;
+    const reqMode = dashboardScope.mode;
+    const abort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+    setDashboardFetchState((prev) => {
+      const sameContext = prev.storeId === reqStoreId && prev.role === reqRole;
+      return {
+        storeId: reqStoreId,
+        role: reqRole,
+        data: sameContext ? prev.data : null,
+        loading: true,
+        error: false,
+      };
+    });
+
+    const fetcher =
+      reqMode === 'overview'
+        ? dashboardApi.getOverviewSummary({ signal: abort?.signal })
+        : dashboardApi.getSummary({}, { signal: abort?.signal });
+
+    Promise.resolve(fetcher)
+      .then((res) => {
+        if (!active || dashboardSeqRef.current !== reqSeq) return;
+        const normalized = normalizeDashboardMetrics(res, {
+          mode: reqMode,
+          expectedStoreId: reqStoreId,
+        });
+        setDashboardFetchState({
+          storeId: reqStoreId,
+          role: reqRole,
+          data: normalized,
+          loading: false,
+          error: false,
+        });
+      })
+      .catch((err) => {
+        if (!active || dashboardSeqRef.current !== reqSeq) return;
+        if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
+        setDashboardFetchState((prev) => {
+          const sameContext = prev.storeId === reqStoreId && prev.role === reqRole;
+          return {
+            storeId: reqStoreId,
+            role: reqRole,
+            data: sameContext ? prev.data : null,
+            loading: false,
+            error: true,
+          };
+        });
+      });
+
+    return () => {
+      active = false;
+      abort?.abort?.();
+    };
+  }, [
+    shouldFetchDashboardMetrics,
+    currentStoreId,
+    normalizedUserRole,
+    dashboardScope.mode,
+    dashboardRefreshNonce,
+    salesRefreshNonce,
+    approvalsBadgeNonce,
+  ]);
+
+  const isDashboardContextSynced =
+    dashboardFetchState.storeId === currentStoreId &&
+    dashboardFetchState.role === normalizedUserRole;
+  const activeDashboardMetrics =
+    shouldFetchDashboardMetrics && isDashboardContextSynced ? dashboardFetchState.data : null;
+  const isDashboardLoading =
+    shouldFetchDashboardMetrics && (!isDashboardContextSynced || dashboardFetchState.loading);
+  const isDashboardError =
+    shouldFetchDashboardMetrics && isDashboardContextSynced && dashboardFetchState.error;
+
   const commitNavigation = useCallback((tabKey, navOptions = {}) => {
     if (tabKey === 'billing') {
       setBillingIntent({
@@ -132,6 +236,11 @@ function AuthenticatedWorkspace() {
     if (tabKey !== 'approvals') {
       setApprovalsRefreshConfig(null);
       setApprovalsStickyBar(null);
+    }
+
+    if (tabKey !== 'collections') {
+      setCollectionsRefreshConfig(null);
+      setCollectionsStickyBar(null);
     }
 
     setActiveScreen(tabKey);
@@ -176,6 +285,40 @@ function AuthenticatedWorkspace() {
     });
   }, []);
 
+  const handleCollectionsRefreshConfigChange = useCallback((nextConfig) => {
+    setCollectionsRefreshConfig((prev) => {
+      if (prev === nextConfig) return prev;
+      if (
+        prev &&
+        nextConfig &&
+        prev.refreshing === nextConfig.refreshing &&
+        prev.onRefresh === nextConfig.onRefresh
+      ) {
+        return prev;
+      }
+      return nextConfig;
+    });
+  }, []);
+
+  const handleReceiptRecorded = useCallback(() => {
+    setSalesRefreshNonce((n) => n + 1);
+  }, []);
+
+  const handleRefreshDashboard = useCallback(() => {
+    setDashboardRefreshNonce((n) => n + 1);
+    setApprovalsBadgeNonce((n) => n + 1);
+  }, []);
+
+  const isDashboardPullRefreshing = Boolean(isDashboardLoading && activeDashboardMetrics !== null);
+
+  const dashboardRefreshConfig = useMemo(
+    () => ({
+      refreshing: isDashboardPullRefreshing,
+      onRefresh: handleRefreshDashboard,
+    }),
+    [isDashboardPullRefreshing, handleRefreshDashboard]
+  );
+
   const getShellScrollOffset = useCallback(() => shellScrollYRef.current, []);
 
   const handleShellScrollToTop = useCallback((y) => {
@@ -206,6 +349,9 @@ function AuthenticatedWorkspace() {
         workspaceModules={visibleWorkspaceModules}
         onNavigateTab={navigateToScreen}
         pendingApprovalsCount={pendingApprovalsCount}
+        dashboardMetrics={activeDashboardMetrics}
+        metricsLoading={isDashboardLoading}
+        metricsError={isDashboardError}
       />
     );
   } else if (resolvedScreen === 'sales') {
@@ -246,6 +392,18 @@ function AuthenticatedWorkspace() {
         onRefreshConfigChange={setReportsRefreshConfig}
       />
     );
+  } else if (resolvedScreen === 'collections') {
+    body = (
+      <CollectionsScreen
+        onBackToDashboard={handleBackToDashboard}
+        onReceiptRecorded={handleReceiptRecorded}
+        onStickyBarChange={setCollectionsStickyBar}
+        onRefreshConfigChange={handleCollectionsRefreshConfigChange}
+        registerLeaveGuard={registerLeaveGuard}
+        getScrollOffset={getShellScrollOffset}
+        onScrollToY={handleShellScrollToTop}
+      />
+    );
   } else if (resolvedScreen === 'approvals') {
     body = (
       <ApprovalsScreen
@@ -278,15 +436,19 @@ function AuthenticatedWorkspace() {
   }
 
   const activeRefreshConfig =
-    resolvedScreen === 'sales'
-      ? salesRefreshConfig
-      : resolvedScreen === 'reports'
-        ? reportsRefreshConfig
-        : resolvedScreen === 'settings'
-          ? settingsRefreshConfig
-          : resolvedScreen === 'approvals'
-            ? approvalsRefreshConfig
-            : null;
+    resolvedScreen === 'dashboard'
+      ? dashboardRefreshConfig
+      : resolvedScreen === 'sales'
+        ? salesRefreshConfig
+        : resolvedScreen === 'reports'
+          ? reportsRefreshConfig
+          : resolvedScreen === 'settings'
+            ? settingsRefreshConfig
+            : resolvedScreen === 'approvals'
+              ? approvalsRefreshConfig
+              : resolvedScreen === 'collections'
+                ? collectionsRefreshConfig
+                : null;
 
   return (
     <AppShell
@@ -305,6 +467,8 @@ function AuthenticatedWorkspace() {
           <SaveStickyBar {...settingsStickyBar} />
         ) : resolvedScreen === 'approvals' && approvalsStickyBar ? (
           <ApprovalsStickyBar {...approvalsStickyBar} />
+        ) : resolvedScreen === 'collections' && collectionsStickyBar ? (
+          <CollectionsStickyBar {...collectionsStickyBar} />
         ) : null
       }
     >

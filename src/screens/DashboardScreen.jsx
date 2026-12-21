@@ -1,7 +1,9 @@
 import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import DashboardMetrics from '../components/dashboard/DashboardMetrics';
 import { useAuth } from '../hooks/useAuth';
+import { formatInrFromPaise, getDashboardAccessScope } from '../utils/dashboardModel';
 import { getVisibleWorkspaceModulesForUser } from '../utils/navigationTabs';
 import { COLORS } from '../utils/theme';
 
@@ -33,14 +35,45 @@ export default function DashboardScreen({
   workspaceModules,
   onNavigateTab,
   pendingApprovalsCount = 0,
+  dashboardMetrics = null,
+  metricsLoading = false,
+  metricsError = false,
 }) {
-  const { user, role, selectedStore, recordActivity } = useAuth();
+  const { user, role, recordActivity } = useAuth();
 
   const firstName = getDisplayFirstName(user?.name);
-  const lowStockLimit = selectedStore?.lowStockAlert ?? 5;
-  const defaultTaxRate = selectedStore?.taxSettings?.defaultTaxRate ?? 18;
-  const isTaxInclusive = selectedStore?.taxSettings?.isTaxInclusive ?? true;
-  const allowNegativeStock = Boolean(selectedStore?.allowNegativeStock);
+  const accessScope = getDashboardAccessScope({ role: user?.role ?? role });
+  const hasMetrics = Boolean(dashboardMetrics);
+
+  let heroSalesText = '₹0.00';
+  if (metricsLoading && !hasMetrics) {
+    heroSalesText = '…';
+  } else if (metricsError && !hasMetrics) {
+    heroSalesText = '—';
+  } else if (hasMetrics) {
+    heroSalesText = formatInrFromPaise(dashboardMetrics.salesPaise);
+  }
+
+  const safeBillsCount =
+    hasMetrics && Number.isSafeInteger(dashboardMetrics.billsCount)
+      ? dashboardMetrics.billsCount
+      : 0;
+  let heroBillsLabel = safeBillsCount === 1 ? '1 bill today' : `${safeBillsCount} bills today`;
+  if (metricsLoading && !hasMetrics) {
+    heroBillsLabel = 'Loading bills…';
+  } else if (metricsError && !hasMetrics) {
+    heroBillsLabel = 'Sales unavailable';
+  }
+
+  const showCollections = hasMetrics
+    ? Boolean(dashboardMetrics.showCollections)
+    : accessScope.showCollections;
+  const showOutstanding = hasMetrics
+    ? Boolean(dashboardMetrics.showOutstanding)
+    : accessScope.showOutstanding;
+  const showOverdue = hasMetrics
+    ? Boolean(dashboardMetrics.showOverdue)
+    : accessScope.showOverdue;
 
   const visibleWorkspaceModules = Array.isArray(workspaceModules)
     ? workspaceModules
@@ -87,13 +120,13 @@ export default function DashboardScreen({
             adjustsFontSizeToFit
             minimumFontScale={0.72}
           >
-            ₹0.00
+            {heroSalesText}
           </Text>
 
           <View style={styles.heroBillsRow}>
             <Ionicons name="receipt-outline" size={14} color="#fff3e6" />
             <Text style={styles.heroBillsText} numberOfLines={1}>
-              0 bills today
+              {heroBillsLabel}
             </Text>
           </View>
 
@@ -127,43 +160,18 @@ export default function DashboardScreen({
         </View>
       </View>
 
-      {/* Stock Alert & Default GST KPI Pair */}
-      <View style={styles.kpiRow}>
-        <View style={styles.kpiCard}>
-          <View style={styles.kpiHeaderRow}>
-            <Ionicons name="warning-outline" size={18} color={COLORS.primary} />
-            <Text style={styles.kpiLabel} numberOfLines={1}>
-              Stock alert
-            </Text>
-          </View>
-          <Text
-            style={styles.kpiValue}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-          >
-            ≤ {lowStockLimit} units
-          </Text>
-          <Text style={styles.kpiCaption} numberOfLines={1}>
-            {allowNegativeStock ? 'Negative stock on' : 'Negative stock off'}
-          </Text>
-        </View>
-
-        <View style={styles.kpiCard}>
-          <View style={styles.kpiHeaderRow}>
-            <Ionicons name="pricetag-outline" size={18} color={COLORS.primary} />
-            <Text style={styles.kpiLabel} numberOfLines={1}>
-              Default GST
-            </Text>
-          </View>
-          <Text style={styles.kpiValue} numberOfLines={1}>
-            {defaultTaxRate}%
-          </Text>
-          <Text style={styles.kpiCaption} numberOfLines={1}>
-            {isTaxInclusive ? 'Tax inclusive' : 'Tax added at billing'}
-          </Text>
-        </View>
-      </View>
+      <DashboardMetrics
+        collectionsPaise={dashboardMetrics?.collectionsPaise}
+        outstandingPaise={dashboardMetrics?.outstandingPaise}
+        unpaidInvoiceCount={dashboardMetrics?.unpaidInvoiceCount}
+        overduePaise={dashboardMetrics?.overduePaise}
+        overdueCustomerCount={dashboardMetrics?.overdueCustomerCount}
+        loading={metricsLoading}
+        error={metricsError}
+        showCollections={showCollections}
+        showOutstanding={showOutstanding}
+        showOverdue={showOverdue}
+      />
 
       {/* Workspace Navigation List */}
       {visibleWorkspaceModules.length > 0 ? (
@@ -377,46 +385,6 @@ const styles = StyleSheet.create({
   heroShopImage: {
     width: '100%',
     height: '100%',
-  },
-  kpiRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  kpiCard: {
-    flex: 1,
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#f1e5d8',
-    shadowColor: '#0f172a',
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
-  },
-  kpiHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  kpiLabel: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#1e293b',
-    flexShrink: 1,
-  },
-  kpiValue: {
-    fontSize: 21,
-    fontWeight: '800',
-    color: '#0b1220',
-    marginTop: 8,
-    letterSpacing: -0.4,
-  },
-  kpiCaption: {
-    fontSize: 12,
-    color: COLORS.muted,
-    marginTop: 3,
   },
   workspaceSection: {
     gap: 10,

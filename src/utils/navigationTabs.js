@@ -134,6 +134,8 @@ export const ALL_WORKSPACE_MODULES = [
     highlights: ['Daily & monthly sales breakdown', 'GST & credit summary views'],
   },
   */
+  // TODO: Re-enable Credit & Collections menu item in Dashboard Workspace once ready for rollout
+  /* Temporarily hidden from Dashboard Workspace (routes, screens & business logic preserved):
   {
     key: 'collections',
     tabKey: 'collections',
@@ -146,6 +148,7 @@ export const ALL_WORKSPACE_MODULES = [
     description: 'Manage outstanding credit balances, payment logs, and overdue reminders.',
     highlights: ['Pending dues by customer', 'Payment collection recording'],
   },
+  */
   {
     key: 'approvals',
     tabKey: 'approvals',

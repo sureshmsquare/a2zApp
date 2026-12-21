@@ -1046,6 +1046,37 @@ describe('a2zApp Phase 4 Advanced Billing, Approvals, Payment & Receipt Print', 
         '../../hooks/useAuth': authMock,
       },
     });
+    const virtualFs = new Map();
+    const deletedPaths = [];
+    class MockFsFile {
+      constructor(...parts) {
+        const uri = parts.map((p) => String(p)).join('/').replace(/\/+/g, '/').replace('file:/', 'file:///');
+        this.uri = uri.startsWith('file:///') ? uri : parts.join('');
+      }
+      get exists() {
+        return virtualFs.has(this.uri);
+      }
+      get size() {
+        return virtualFs.get(this.uri)?.length || 0;
+      }
+      info() {
+        return { size: this.size };
+      }
+      create() {
+        virtualFs.set(this.uri, new Uint8Array(0));
+      }
+      async write(bytes) {
+        virtualFs.set(this.uri, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+      }
+      async bytes() {
+        return virtualFs.get(this.uri) || new Uint8Array(0);
+      }
+      delete() {
+        deletedPaths.push(this.uri);
+        virtualFs.delete(this.uri);
+      }
+    }
+
     const printLoader = loadTranspiledModule('src/components/billing/ReceiptPrintModal.jsx', {
       mocks: {
         react: printHarness.reactStub,
@@ -1057,8 +1088,14 @@ describe('a2zApp Phase 4 Advanced Billing, Approvals, Payment & Receipt Print', 
           },
           async printToFileAsync(opts) {
             pdfFileCalls.push(opts);
-            return { uri: 'file:///tmp/invoice-inv-99.pdf' };
+            const rawUri = 'file:///tmp/Print/invoice-inv-99.pdf';
+            virtualFs.set(rawUri, new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]));
+            return { uri: rawUri, numberOfPages: 1 };
           },
+        },
+        'expo-file-system': {
+          File: MockFsFile,
+          Paths: { cache: 'file:///cache/' },
         },
         'expo-sharing': {
           async isAvailableAsync() {
@@ -1198,7 +1235,9 @@ describe('a2zApp Phase 4 Advanced Billing, Approvals, Payment & Receipt Print', 
       )[0].props.onPress();
       assert.equal(pdfFileCalls.length, 1);
       assert.equal(shareCalls.length, 1);
+      assert.equal(shareCalls[0].uri, 'file:///cache/Invoice-INV-2026-88.pdf');
       assert.equal(shareCalls[0].opts.mimeType, 'application/pdf');
+      assert.ok(virtualFs.has('file:///cache/Invoice-INV-2026-88.pdf'), 'Must not delete staged PDF prematurely');
 
       // 4. Backend 403 error handled cleanly without crashing
       simulate403 = true;

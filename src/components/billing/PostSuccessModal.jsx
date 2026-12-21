@@ -20,6 +20,7 @@ export default function PostSuccessModal({
   invoice,
   receipt,
   onPrint,
+  onViewInvoice,
   onNewBill,
   onViewDrafts,
   onClose,
@@ -140,6 +141,16 @@ export default function PostSuccessModal({
                   </Text>
                 </View>
               )}
+
+              {canViewOrPrintInvoice && typeof onViewInvoice === 'function' ? (
+                <Pressable
+                  onPress={onViewInvoice}
+                  style={({ pressed }) => [styles.viewInvoiceBtn, pressed && styles.pressed]}
+                >
+                  <Ionicons name="receipt-outline" size={17} color={COLORS.primaryDark} />
+                  <Text style={styles.viewInvoiceBtnText}>View Invoice</Text>
+                </Pressable>
+              ) : null}
 
               <Pressable
                 onPress={onNewBill}
@@ -282,6 +293,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '800',
     color: '#ffffff',
+  },
+  viewInvoiceBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: '#f5c299',
+    borderRadius: 12,
+    paddingVertical: 11,
+  },
+  viewInvoiceBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.primaryDark,
   },
   newBillBtn: {
     flexDirection: 'row',

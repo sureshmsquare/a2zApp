@@ -4,6 +4,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,6 +14,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../hooks/useAuth';
 import { COLORS } from '../utils/theme';
+
+const NOOP_REFRESH = () => {};
 
 function getInitials(name) {
   const stripped = String(name || '').replace(/\([^)]*\)/g, ' ').trim();
@@ -28,6 +31,8 @@ export default function AppShell({
   onSelectTab,
   onOpenProfile,
   scrollRef = null,
+  onScroll = null,
+  refreshConfig = null,
   stickyFooter = null,
   children,
 }) {
@@ -39,6 +44,29 @@ export default function AppShell({
 
   const canSwitchStores = stores.length > 1;
   const isProfileActive = activeScreen === 'profile';
+  const hasRefreshControl = Boolean(
+    refreshConfig && typeof refreshConfig.onRefresh === 'function'
+  );
+  // Keep RefreshControl stably mounted on Android so toggling pull-to-refresh
+  // (e.g. switching from Reports Overview to Tax) never swaps ScrollView's root
+  // wrapper (AndroidSwipeRefreshLayout <-> NativeScrollView) and remounts children.
+  const refreshControlElement =
+    Platform.OS === 'android' ? (
+      <RefreshControl
+        enabled={hasRefreshControl}
+        refreshing={hasRefreshControl && Boolean(refreshConfig.refreshing)}
+        onRefresh={hasRefreshControl ? refreshConfig.onRefresh : NOOP_REFRESH}
+        colors={[COLORS.primary]}
+        tintColor={COLORS.primary}
+      />
+    ) : hasRefreshControl ? (
+      <RefreshControl
+        refreshing={Boolean(refreshConfig.refreshing)}
+        onRefresh={refreshConfig.onRefresh}
+        colors={[COLORS.primary]}
+        tintColor={COLORS.primary}
+      />
+    ) : undefined;
 
   const handleSelectStoreFromHeader = async (store) => {
     setStoreModalOpen(false);
@@ -143,6 +171,9 @@ export default function AppShell({
           style={styles.scrollBody}
           contentContainerStyle={styles.scrollContent}
           onScrollBeginDrag={recordActivity}
+          onScroll={onScroll}
+          scrollEventThrottle={onScroll ? 32 : undefined}
+          refreshControl={refreshControlElement}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >

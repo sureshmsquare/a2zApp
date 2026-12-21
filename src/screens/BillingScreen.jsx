@@ -19,6 +19,8 @@ import { COLORS } from '../utils/theme';
 export default function BillingScreen({
   entryIntent,
   onBackToDashboard,
+  onInvoicePosted,
+  onViewInvoice,
   onStickyBarChange,
   onScrollToY,
   onScrollToEnd,
@@ -207,9 +209,13 @@ export default function BillingScreen({
     [currentStoreId, fetchDrafts]
   );
 
-  const handleDraftPosted = useCallback(() => {
-    fetchDrafts();
-  }, [fetchDrafts]);
+  const handleDraftPosted = useCallback(
+    (invoice, receipt) => {
+      fetchDrafts();
+      onInvoicePosted?.(invoice, receipt);
+    },
+    [fetchDrafts, onInvoicePosted]
+  );
 
   const handleStartNewBillAfterPost = useCallback(() => {
     setSelectionState((prev) => ({
@@ -319,6 +325,7 @@ export default function BillingScreen({
         onBackToList={handleBackToList}
         onStartNewBill={handleStartNewBillAfterPost}
         onDraftPosted={handleDraftPosted}
+        onViewInvoice={onViewInvoice}
         onRegisterBackHandler={handleRegisterEditorBack}
         onStickyBarChange={onStickyBarChange}
         onScrollToY={onScrollToY}

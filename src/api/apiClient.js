@@ -84,7 +84,24 @@ export function normalizeApiError(error) {
   }
 
   if (error?.response) {
-    const data = error.response.data;
+    let data = error.response.data;
+    if (
+      data &&
+      typeof ArrayBuffer !== 'undefined' &&
+      (data instanceof ArrayBuffer || ArrayBuffer.isView(data))
+    ) {
+      try {
+        const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer);
+        const decodedText =
+          typeof TextDecoder !== 'undefined'
+            ? new TextDecoder('utf-8').decode(bytes)
+            : String.fromCharCode(...bytes);
+        data = JSON.parse(decodedText);
+      } catch {
+        // Ignore binary payloads that are not JSON errors
+      }
+    }
+
     const message =
       data?.message ||
       (Array.isArray(data?.errors) ? data.errors[0]?.msg : null) ||
@@ -204,6 +221,59 @@ export async function apiRequest(endpoint, options = {}) {
 
   const response = await api(requestConfig);
   return response.data;
+}
+
+export function extractDownloadFilename(headers = {}, fallbackFilename = 'download') {
+  const disposition =
+    getHeader(headers, 'content-disposition') ||
+    getHeader(headers, 'Content-Disposition') ||
+    '';
+  const match = /filename\*?=(?:UTF-8''|")?([^";\r\n]+)"?/i.exec(String(disposition));
+  const candidate = match?.[1]?.trim();
+  if (!candidate) return fallbackFilename;
+  try {
+    return decodeURIComponent(candidate).replace(/[\\/:*?"<>|]/g, '-');
+  } catch {
+    return candidate.replace(/[\\/:*?"<>|]/g, '-');
+  }
+}
+
+export async function apiDownloadBinary(endpoint, options = {}) {
+  const requestConfig = {
+    url: endpoint,
+    method: 'GET',
+    params: options.params,
+    headers: options.headers,
+    responseType: 'arraybuffer',
+    timeout:
+      typeof options.timeout === 'number' && Number.isFinite(options.timeout) && options.timeout > 0
+        ? options.timeout
+        : 30000,
+  };
+
+  if (options.signal) {
+    requestConfig.signal = options.signal;
+  }
+
+  const response = await api(requestConfig);
+  const bytes =
+    response.data instanceof Uint8Array
+      ? response.data
+      : response.data instanceof ArrayBuffer
+        ? new Uint8Array(response.data)
+        : new Uint8Array(response.data || []);
+
+  return {
+    bytes,
+    filename: extractDownloadFilename(
+      response.headers,
+      options.fallbackFilename || 'download'
+    ),
+    contentType:
+      getHeader(response.headers, 'content-type') ||
+      options.defaultMimeType ||
+      'application/octet-stream',
+  };
 }
 
 export default api;

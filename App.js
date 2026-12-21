@@ -13,6 +13,8 @@ import DashboardScreen from './src/screens/DashboardScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import ModulePlaceholderScreen from './src/screens/ModulePlaceholderScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
+import ReportsScreen from './src/screens/ReportsScreen';
+import SalesScreen from './src/screens/SalesScreen';
 import StoreSelectScreen from './src/screens/StoreSelectScreen';
 import {
   findScreenForUser,
@@ -26,7 +28,12 @@ function AuthenticatedWorkspace() {
   const [activeScreen, setActiveScreen] = useState('dashboard');
   const [billingIntent, setBillingIntent] = useState(null);
   const [billingStickyBar, setBillingStickyBar] = useState(null);
+  const [salesIntent, setSalesIntent] = useState(null);
+  const [salesRefreshNonce, setSalesRefreshNonce] = useState(0);
+  const [salesRefreshConfig, setSalesRefreshConfig] = useState(null);
+  const [reportsRefreshConfig, setReportsRefreshConfig] = useState(null);
   const billingIntentSeqRef = useRef(0);
+  const salesIntentSeqRef = useRef(0);
   const shellScrollRef = useRef(null);
 
   const visibleTabs = getVisibleTabsForUser(user);
@@ -45,6 +52,25 @@ function AuthenticatedWorkspace() {
       setBillingIntent(null);
       setBillingStickyBar(null);
     }
+
+    if (tabKey === 'sales' && navOptions?.openInvoiceId) {
+      setSalesIntent({
+        openInvoiceId: navOptions.openInvoiceId,
+        initialInvoice: navOptions.initialInvoice || null,
+        nonce: ++salesIntentSeqRef.current,
+      });
+    } else if (tabKey === 'sales') {
+      setSalesIntent(null);
+    }
+
+    if (tabKey !== 'sales') {
+      setSalesRefreshConfig(null);
+    }
+
+    if (tabKey !== 'reports') {
+      setReportsRefreshConfig(null);
+    }
+
     setActiveScreen(tabKey);
   };
 
@@ -58,11 +84,28 @@ function AuthenticatedWorkspace() {
         onNavigateTab={navigateToScreen}
       />
     );
+  } else if (resolvedScreen === 'sales') {
+    body = (
+      <SalesScreen
+        entryIntent={salesIntent}
+        externalRefreshNonce={salesRefreshNonce}
+        onNewBill={() => navigateToScreen('billing', { openNewDraft: true })}
+        onBackToDashboard={() => navigateToScreen('dashboard')}
+        onRefreshConfigChange={setSalesRefreshConfig}
+      />
+    );
   } else if (resolvedScreen === 'billing') {
     body = (
       <BillingScreen
         entryIntent={billingIntent}
         onBackToDashboard={() => navigateToScreen('dashboard')}
+        onInvoicePosted={() => setSalesRefreshNonce((n) => n + 1)}
+        onViewInvoice={(inv) =>
+          navigateToScreen('sales', {
+            openInvoiceId: inv?.id || inv?._id,
+            initialInvoice: inv,
+          })
+        }
         onStickyBarChange={setBillingStickyBar}
         onScrollToY={(y) => {
           shellScrollRef.current?.scrollTo?.({ y: Math.max(0, Number(y) || 0), animated: true });
@@ -70,6 +113,13 @@ function AuthenticatedWorkspace() {
         onScrollToEnd={() => {
           shellScrollRef.current?.scrollToEnd?.({ animated: true });
         }}
+      />
+    );
+  } else if (resolvedScreen === 'reports') {
+    body = (
+      <ReportsScreen
+        onBackToDashboard={() => navigateToScreen('dashboard')}
+        onRefreshConfigChange={setReportsRefreshConfig}
       />
     );
   } else {
@@ -81,6 +131,13 @@ function AuthenticatedWorkspace() {
     );
   }
 
+  const activeRefreshConfig =
+    resolvedScreen === 'sales'
+      ? salesRefreshConfig
+      : resolvedScreen === 'reports'
+        ? reportsRefreshConfig
+        : null;
+
   return (
     <AppShell
       tabs={visibleTabs}
@@ -88,6 +145,7 @@ function AuthenticatedWorkspace() {
       onSelectTab={(tabKey) => navigateToScreen(tabKey)}
       onOpenProfile={() => navigateToScreen('profile')}
       scrollRef={shellScrollRef}
+      refreshConfig={activeRefreshConfig}
       stickyFooter={
         resolvedScreen === 'billing' && billingStickyBar ? (
           <BillStickyBar {...billingStickyBar} />

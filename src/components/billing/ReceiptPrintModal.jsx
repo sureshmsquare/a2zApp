@@ -10,10 +10,10 @@ import {
   View,
 } from 'react-native';
 import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../hooks/useAuth';
 import { billingApi } from '../../api/billingApi';
+import { shareInvoicePdfFile } from '../../utils/receiptPdfShare';
 import {
   buildInvoicePrintHtml,
   canAccessSalesPrint,
@@ -151,30 +151,18 @@ export default function ReceiptPrintModal({
         receiptSettings,
         authorisedSignature,
       });
-      const file = await Print.printToFileAsync({
+      const result = await shareInvoicePdfFile({
         html,
         width: isThermal ? 226 : 595,
+        invoiceNumber: invoice.invoiceNumber || '',
       });
-      if (!file?.uri) {
-        throw new Error('Failed to generate PDF file.');
-      }
 
-      const canShare = await Sharing.isAvailableAsync();
-      if (!canShare) {
-        if (isMountedRef.current) {
-          setActionNotice({
-            type: 'info',
-            message: `PDF saved on device (${file.uri}), sharing is unavailable here.`,
-          });
-        }
-        return;
+      if (result?.unavailable && isMountedRef.current) {
+        setActionNotice({
+          type: 'info',
+          message: `PDF saved on device (${result.filename}), sharing is unavailable here.`,
+        });
       }
-
-      await Sharing.shareAsync(file.uri, {
-        mimeType: 'application/pdf',
-        UTI: 'com.adobe.pdf',
-        dialogTitle: `Share Invoice ${invoice.invoiceNumber || ''}`.trim(),
-      });
     } catch (err) {
       if (isMountedRef.current) {
         setActionNotice({

@@ -40,6 +40,7 @@ export default function BillEditorView({
   onBackToList,
   onStartNewBill,
   onDraftPosted,
+  onViewInvoice,
   onRegisterBackHandler,
   onStickyBarChange,
   onScrollToY,
@@ -769,6 +770,18 @@ export default function BillEditorView({
               setPrintInvoiceId(targetInvoiceId);
             }
           }}
+          onViewInvoice={
+            onViewInvoice
+              ? () => {
+                  const postedInvoice = postedResult?.invoice;
+                  setPostedResult(null);
+                  onStickyBarChange?.(null);
+                  if (postedInvoice) {
+                    onViewInvoice(postedInvoice);
+                  }
+                }
+              : undefined
+          }
           onNewBill={() => {
             setPostedResult(null);
             onStickyBarChange?.(null);

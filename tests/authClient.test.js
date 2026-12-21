@@ -423,6 +423,7 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       Modal: ({ children }) => children,
       Platform: { OS: 'ios' },
       Pressable: ({ children }) => children,
+      RefreshControl: () => null,
       ScrollView: ({ children }) => children,
       StyleSheet: {
         create: (s) => s,
@@ -467,7 +468,8 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
           ImageManipulator: { manipulate: () => ({ renderAsync: async () => ({ saveAsync: async () => ({ uri: '' }), release: () => {} }), release: () => {} }) },
         },
         'expo-file-system': {
-          File: class MockFile { constructor() { this.exists = false; this.size = 0; } info() { return { size: 0 }; } delete() {} },
+          Paths: { cache: {} },
+          File: class MockFile { constructor() { this.exists = false; this.size = 0; } create() {} async write() {} info() { return { size: 0 }; } delete() {} },
         },
         'expo-print': {
           printAsync: async () => {},
@@ -476,6 +478,17 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
         'expo-sharing': {
           isAvailableAsync: async () => false,
           shareAsync: async () => {},
+        },
+        'react-native-svg': {
+          __esModule: true,
+          default: 'Svg',
+          Circle: 'Circle',
+          Defs: 'Defs',
+          Line: 'Line',
+          LinearGradient: 'LinearGradient',
+          Path: 'Path',
+          Rect: 'Rect',
+          Stop: 'Stop',
         },
         'react-native': rnStub,
         'react-native-safe-area-context': {
@@ -517,6 +530,7 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       Modal: ({ children }) => children,
       Platform: { OS: 'android' },
       Pressable: 'Pressable',
+      RefreshControl: 'RefreshControl',
       ScrollView: 'ScrollView',
       StyleSheet: { create: (s) => s, absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } },
       Switch: () => null,
@@ -554,7 +568,8 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
           ImageManipulator: { manipulate: () => ({ renderAsync: async () => ({ saveAsync: async () => ({ uri: '' }), release: () => {} }), release: () => {} }) },
         },
         'expo-file-system': {
-          File: class MockFile { constructor() { this.exists = false; this.size = 0; } info() { return { size: 0 }; } delete() {} },
+          Paths: { cache: {} },
+          File: class MockFile { constructor() { this.exists = false; this.size = 0; } create() {} async write() {} info() { return { size: 0 }; } delete() {} },
         },
         'expo-print': {
           printAsync: async () => {},
@@ -563,6 +578,17 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
         'expo-sharing': {
           isAvailableAsync: async () => false,
           shareAsync: async () => {},
+        },
+        'react-native-svg': {
+          __esModule: true,
+          default: 'Svg',
+          Circle: 'Circle',
+          Defs: 'Defs',
+          Line: 'Line',
+          LinearGradient: 'LinearGradient',
+          Path: 'Path',
+          Rect: 'Rect',
+          Stop: 'Stop',
         },
         'react-native': rnStub,
         'react-native-safe-area-context': {

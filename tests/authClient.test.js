@@ -371,7 +371,7 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       );
       assert.deepEqual(
         getVisibleWorkspaceModulesForUser({ role: 'admin', permissions: [] }).map((m) => m.key),
-        ['billing', 'sales', 'collections', 'approvals']
+        ['billing', 'sales', 'approvals']
       );
 
       assert.deepEqual(
@@ -380,7 +380,7 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       );
       assert.deepEqual(
         getVisibleWorkspaceModulesForUser({ role: 'salesman', permissions: ['billing', 'customers'] }).map((m) => m.key),
-        ['billing', 'collections']
+        ['billing']
       );
 
       assert.deepEqual(
@@ -393,7 +393,7 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       );
       assert.deepEqual(
         getVisibleWorkspaceModulesForUser({ role: 'collections', permissions: [] }).map((m) => m.key),
-        ['sales', 'collections']
+        ['sales']
       );
 
       assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'sales')?.title, 'Sales & Invoices');
@@ -401,7 +401,7 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'reports')?.title, 'Reports');
       assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'settings')?.title, 'Settings');
       assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'approvals')?.title, 'Approvals');
-      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'collections')?.title, 'Credit & Collections');
+      assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'collections'), null);
       assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'inventory'), null);
       assert.equal(findScreenForUser({ role: 'admin', permissions: [] }, 'purchases'), null);
       assert.equal(findScreenForUser({ role: 'salesman', permissions: ['billing'] }, 'reports'), null);
@@ -637,6 +637,7 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       const avatarTexts = [];
       const allTexts = [];
       const workspaceTitles = [];
+      const metricsElements = [];
       let dividerCount = 0;
       let artworkContainerStyle = null;
       let scrollPaddingHorizontal = null;
@@ -681,14 +682,17 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
         if (node.type === 'Image' && String(node.props?.source?.uri || '').includes('dashboard-shop-illustration.png')) {
           shopImages.push({ resizeMode: node.props.resizeMode, style: st });
         }
+        if (typeof node.type === 'function' && node.type.name === 'DashboardMetrics') {
+          metricsElements.push(node.props || {});
+        }
         walk(node.props?.children);
       }
       walk(shellTree);
 
       assert.equal(scrollPaddingHorizontal, 16);
       assert.equal(bottomNavTabs, 5);
-      assert.deepEqual(workspaceTitles, ['Billing', 'Sales & Invoices', 'Credit & Collections', 'Approvals']);
-      assert.equal(dividerCount, 3);
+      assert.deepEqual(workspaceTitles, ['Billing', 'Sales & Invoices', 'Approvals']);
+      assert.equal(dividerCount, 2);
       assert.equal(heroCards.length, 1);
       assert.equal(heroCards[0].height, 180);
       assert.ok(artworkContainerStyle);
@@ -701,8 +705,12 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       assert.equal(avatarTexts[0], 'SU');
       assert.ok(allTexts.includes('Hello, Suresh'));
       assert.ok(allTexts.includes('Admin'));
-      assert.ok(allTexts.includes('Stock alert'));
-      assert.ok(allTexts.includes('Default GST'));
+      assert.ok(!allTexts.includes('Stock alert'));
+      assert.ok(!allTexts.includes('Default GST'));
+      assert.equal(metricsElements.length, 1);
+      assert.equal(metricsElements[0].showCollections, true);
+      assert.equal(metricsElements[0].showOutstanding, true);
+      assert.equal(metricsElements[0].showOverdue, true);
     } finally {
       loader.cleanup();
     }

@@ -30,6 +30,7 @@ export default function AppShell({
   activeScreen,
   onSelectTab,
   onOpenProfile,
+  onBeforeSwitchStore = null,
   scrollRef = null,
   onScroll = null,
   refreshConfig = null,
@@ -71,7 +72,14 @@ export default function AppShell({
   const handleSelectStoreFromHeader = async (store) => {
     setStoreModalOpen(false);
     if (store && store.id !== selectedStore?.id) {
-      await selectStore(store);
+      const proceed = async () => {
+        await selectStore(store);
+      };
+      if (typeof onBeforeSwitchStore === 'function') {
+        onBeforeSwitchStore(proceed);
+        return;
+      }
+      await proceed();
     } else {
       recordActivity();
     }

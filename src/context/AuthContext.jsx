@@ -48,16 +48,18 @@ export function AuthProvider({ children }) {
   const biometrics = useBiometrics();
 
   const userRef = useRef(null);
+  const selectedStoreRef = useRef(null);
   const isBiometricLockedRef = useRef(false);
   const biometricEnabledRef = useRef(false);
   const biometricAvailableRef = useRef(false);
 
   useEffect(() => {
     userRef.current = user;
+    selectedStoreRef.current = selectedStore;
     isBiometricLockedRef.current = isBiometricLocked;
     biometricEnabledRef.current = biometricEnabled;
     biometricAvailableRef.current = biometrics.isAvailable;
-  }, [user, isBiometricLocked, biometricEnabled, biometrics.isAvailable]);
+  }, [user, selectedStore, isBiometricLocked, biometricEnabled, biometrics.isAvailable]);
 
   const biometricPromptInFlightRef = useRef(false);
   const inactivityTimerRef = useRef(null);
@@ -442,6 +444,41 @@ export function AuthProvider({ children }) {
     recordActivity();
   }, [recordActivity]);
 
+  const syncSelectedStoreDetails = useCallback((storePatch) => {
+    if (!storePatch || typeof storePatch !== 'object') return null;
+
+    let mergedStore = null;
+    setSelectedStore((prev) => {
+      if (!prev) return prev;
+      mergedStore = {
+        ...prev,
+        ...storePatch,
+        id: prev.id,
+      };
+      selectedStoreRef.current = mergedStore;
+      return mergedStore;
+    });
+
+    setUser((prevUser) => {
+      if (!prevUser || !Array.isArray(prevUser.stores)) return prevUser;
+      const targetId = selectedStoreRef.current?.id;
+      if (!targetId) return prevUser;
+      let changed = false;
+      const nextStores = prevUser.stores.map((s) => {
+        if (String(s.id) !== String(targetId)) return s;
+        changed = true;
+        return {
+          ...s,
+          ...storePatch,
+          id: s.id,
+        };
+      });
+      return changed ? { ...prevUser, stores: nextStores } : prevUser;
+    });
+
+    return mergedStore;
+  }, []);
+
   const toggleBiometricLock = useCallback(
     async (nextEnabled) => {
       if (nextEnabled) {
@@ -520,6 +557,7 @@ export function AuthProvider({ children }) {
       logout,
       selectStore,
       clearSelectedStore,
+      syncSelectedStoreDetails,
       recordActivity,
       toggleBiometricLock,
       unlockWithBiometrics,
@@ -538,6 +576,7 @@ export function AuthProvider({ children }) {
       logout,
       selectStore,
       clearSelectedStore,
+      syncSelectedStoreDetails,
       recordActivity,
       toggleBiometricLock,
       unlockWithBiometrics,

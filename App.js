@@ -15,6 +15,8 @@ import ModulePlaceholderScreen from './src/screens/ModulePlaceholderScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import ReportsScreen from './src/screens/ReportsScreen';
 import SalesScreen from './src/screens/SalesScreen';
+import SettingsScreen from './src/screens/SettingsScreen';
+import { SaveStickyBar } from './src/components/settings/SettingsUi';
 import StoreSelectScreen from './src/screens/StoreSelectScreen';
 import {
   findScreenForUser,
@@ -32,9 +34,12 @@ function AuthenticatedWorkspace() {
   const [salesRefreshNonce, setSalesRefreshNonce] = useState(0);
   const [salesRefreshConfig, setSalesRefreshConfig] = useState(null);
   const [reportsRefreshConfig, setReportsRefreshConfig] = useState(null);
+  const [settingsRefreshConfig, setSettingsRefreshConfig] = useState(null);
+  const [settingsStickyBar, setSettingsStickyBar] = useState(null);
   const billingIntentSeqRef = useRef(0);
   const salesIntentSeqRef = useRef(0);
   const shellScrollRef = useRef(null);
+  const leaveGuardRef = useRef(null);
 
   const visibleTabs = getVisibleTabsForUser(user);
   const visibleWorkspaceModules = getVisibleWorkspaceModulesForUser(user);
@@ -42,7 +47,7 @@ function AuthenticatedWorkspace() {
   const resolvedScreen =
     activeScreen === 'profile' ? 'profile' : matchedModule?.key || visibleTabs[0].key;
 
-  const navigateToScreen = (tabKey, navOptions = {}) => {
+  const commitNavigation = (tabKey, navOptions = {}) => {
     if (tabKey === 'billing') {
       setBillingIntent({
         mode: navOptions?.openNewDraft ? 'new-draft' : 'list',
@@ -71,7 +76,25 @@ function AuthenticatedWorkspace() {
       setReportsRefreshConfig(null);
     }
 
+    if (tabKey !== 'settings') {
+      setSettingsRefreshConfig(null);
+      setSettingsStickyBar(null);
+      leaveGuardRef.current = null;
+    }
+
     setActiveScreen(tabKey);
+  };
+
+  const navigateToScreen = (tabKey, navOptions = {}) => {
+    if (
+      resolvedScreen === 'settings' &&
+      tabKey !== 'settings' &&
+      typeof leaveGuardRef.current === 'function'
+    ) {
+      leaveGuardRef.current(() => commitNavigation(tabKey, navOptions));
+      return;
+    }
+    commitNavigation(tabKey, navOptions);
   };
 
   let body = null;
@@ -122,6 +145,17 @@ function AuthenticatedWorkspace() {
         onRefreshConfigChange={setReportsRefreshConfig}
       />
     );
+  } else if (resolvedScreen === 'settings') {
+    body = (
+      <SettingsScreen
+        onBackToDashboard={() => navigateToScreen('dashboard')}
+        onStickyBarChange={setSettingsStickyBar}
+        onRefreshConfigChange={setSettingsRefreshConfig}
+        onRegisterLeaveGuard={(fn) => {
+          leaveGuardRef.current = fn;
+        }}
+      />
+    );
   } else {
     body = (
       <ModulePlaceholderScreen
@@ -136,7 +170,9 @@ function AuthenticatedWorkspace() {
       ? salesRefreshConfig
       : resolvedScreen === 'reports'
         ? reportsRefreshConfig
-        : null;
+        : resolvedScreen === 'settings'
+          ? settingsRefreshConfig
+          : null;
 
   return (
     <AppShell
@@ -144,11 +180,20 @@ function AuthenticatedWorkspace() {
       activeScreen={resolvedScreen}
       onSelectTab={(tabKey) => navigateToScreen(tabKey)}
       onOpenProfile={() => navigateToScreen('profile')}
+      onBeforeSwitchStore={(proceed) => {
+        if (resolvedScreen === 'settings' && typeof leaveGuardRef.current === 'function') {
+          leaveGuardRef.current(proceed);
+        } else {
+          proceed();
+        }
+      }}
       scrollRef={shellScrollRef}
       refreshConfig={activeRefreshConfig}
       stickyFooter={
         resolvedScreen === 'billing' && billingStickyBar ? (
           <BillStickyBar {...billingStickyBar} />
+        ) : resolvedScreen === 'settings' && settingsStickyBar ? (
+          <SaveStickyBar {...settingsStickyBar} />
         ) : null
       }
     >

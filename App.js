@@ -1,12 +1,16 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import ActivityTracker from './src/components/ActivityTracker';
 import AppShell from './src/components/AppShell';
 import BiometricLockScreen from './src/components/BiometricLockScreen';
+import { approvalsApi } from './src/api/approvalsApi';
 import { AuthProvider } from './src/context/AuthContext';
 import { useAuth } from './src/hooks/useAuth';
+import { useLeaveGuard } from './src/hooks/useLeaveGuard';
+import ApprovalsScreen from './src/screens/ApprovalsScreen';
+import { ApprovalsStickyBar } from './src/components/approvals/ApprovalsUi';
 import BillingScreen from './src/screens/BillingScreen';
 import BillStickyBar from './src/components/billing/BillStickyBar';
 import DashboardScreen from './src/screens/DashboardScreen';
@@ -26,7 +30,7 @@ import {
 import { COLORS } from './src/utils/theme';
 
 function AuthenticatedWorkspace() {
-  const { user } = useAuth();
+  const { user, selectedStore } = useAuth();
   const [activeScreen, setActiveScreen] = useState('dashboard');
   const [billingIntent, setBillingIntent] = useState(null);
   const [billingStickyBar, setBillingStickyBar] = useState(null);
@@ -36,18 +40,62 @@ function AuthenticatedWorkspace() {
   const [reportsRefreshConfig, setReportsRefreshConfig] = useState(null);
   const [settingsRefreshConfig, setSettingsRefreshConfig] = useState(null);
   const [settingsStickyBar, setSettingsStickyBar] = useState(null);
+  const [approvalsRefreshConfig, setApprovalsRefreshConfig] = useState(null);
+  const [approvalsStickyBar, setApprovalsStickyBar] = useState(null);
+  const [approvalsBadgeNonce, setApprovalsBadgeNonce] = useState(0);
+  const [approvalsCountState, setApprovalsCountState] = useState({ storeId: null, count: 0 });
   const billingIntentSeqRef = useRef(0);
   const salesIntentSeqRef = useRef(0);
   const shellScrollRef = useRef(null);
-  const leaveGuardRef = useRef(null);
+  const shellScrollYRef = useRef(0);
+  const { registerLeaveGuard, requestLeave } = useLeaveGuard();
 
   const visibleTabs = getVisibleTabsForUser(user);
   const visibleWorkspaceModules = getVisibleWorkspaceModulesForUser(user);
   const matchedModule = findScreenForUser(user, activeScreen);
   const resolvedScreen =
     activeScreen === 'profile' ? 'profile' : matchedModule?.key || visibleTabs[0].key;
+  const resolvedScreenRef = useRef(resolvedScreen);
+  useEffect(() => {
+    resolvedScreenRef.current = resolvedScreen;
+  });
 
-  const commitNavigation = (tabKey, navOptions = {}) => {
+  const currentStoreId = selectedStore?.id ? String(selectedStore.id) : null;
+  const shouldFetchApprovalsBadge =
+    resolvedScreen === 'dashboard' &&
+    String(user?.role || '').trim().toLowerCase() === 'admin' &&
+    visibleWorkspaceModules.some((mod) => mod.key === 'approvals') &&
+    Boolean(currentStoreId);
+
+  useEffect(() => {
+    if (!shouldFetchApprovalsBadge) return undefined;
+    let active = true;
+    const abort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+    Promise.resolve()
+      .then(() => approvalsApi.getPendingCounts({ signal: abort?.signal }))
+      .then((res) => {
+        if (!active) return;
+        const count = Math.max(0, Number(res?.pendingTotal ?? res?.pendingCount ?? 0) || 0);
+        setApprovalsCountState({ storeId: currentStoreId, count });
+      })
+      .catch(() => {
+        if (!active) return;
+        setApprovalsCountState({ storeId: currentStoreId, count: 0 });
+      });
+
+    return () => {
+      active = false;
+      abort?.abort?.();
+    };
+  }, [shouldFetchApprovalsBadge, currentStoreId, approvalsBadgeNonce]);
+
+  const pendingApprovalsCount =
+    shouldFetchApprovalsBadge && approvalsCountState.storeId === currentStoreId
+      ? approvalsCountState.count
+      : 0;
+
+  const commitNavigation = useCallback((tabKey, navOptions = {}) => {
     if (tabKey === 'billing') {
       setBillingIntent({
         mode: navOptions?.openNewDraft ? 'new-draft' : 'list',
@@ -79,23 +127,75 @@ function AuthenticatedWorkspace() {
     if (tabKey !== 'settings') {
       setSettingsRefreshConfig(null);
       setSettingsStickyBar(null);
-      leaveGuardRef.current = null;
+    }
+
+    if (tabKey !== 'approvals') {
+      setApprovalsRefreshConfig(null);
+      setApprovalsStickyBar(null);
     }
 
     setActiveScreen(tabKey);
-  };
+  }, []);
 
-  const navigateToScreen = (tabKey, navOptions = {}) => {
-    if (
-      resolvedScreen === 'settings' &&
-      tabKey !== 'settings' &&
-      typeof leaveGuardRef.current === 'function'
-    ) {
-      leaveGuardRef.current(() => commitNavigation(tabKey, navOptions));
-      return;
-    }
-    commitNavigation(tabKey, navOptions);
-  };
+  const navigateToScreen = useCallback(
+    (tabKey, navOptions = {}) => {
+      if (tabKey === resolvedScreenRef.current) {
+        commitNavigation(tabKey, navOptions);
+        return;
+      }
+      requestLeave(() => commitNavigation(tabKey, navOptions));
+    },
+    [commitNavigation, requestLeave]
+  );
+
+  const handleBackToDashboard = useCallback(() => {
+    navigateToScreen('dashboard');
+  }, [navigateToScreen]);
+
+  const handleOpenProfile = useCallback(() => {
+    navigateToScreen('profile');
+  }, [navigateToScreen]);
+
+  const handleApprovalsDecided = useCallback(() => {
+    setApprovalsBadgeNonce((n) => n + 1);
+    setSalesRefreshNonce((n) => n + 1);
+  }, []);
+
+  const handleApprovalsRefreshConfigChange = useCallback((nextConfig) => {
+    setApprovalsRefreshConfig((prev) => {
+      if (prev === nextConfig) return prev;
+      if (
+        prev &&
+        nextConfig &&
+        prev.refreshing === nextConfig.refreshing &&
+        prev.onRefresh === nextConfig.onRefresh
+      ) {
+        return prev;
+      }
+      return nextConfig;
+    });
+  }, []);
+
+  const getShellScrollOffset = useCallback(() => shellScrollYRef.current, []);
+
+  const handleShellScrollToTop = useCallback((y) => {
+    shellScrollRef.current?.scrollTo?.({ y: Math.max(0, Number(y) || 0), animated: false });
+  }, []);
+
+  const handleShellScrollToEnd = useCallback(() => {
+    shellScrollRef.current?.scrollToEnd?.({ animated: true });
+  }, []);
+
+  const handleBeforeSwitchStore = useCallback(
+    (proceed) => {
+      requestLeave(proceed);
+    },
+    [requestLeave]
+  );
+
+  const handleShellScroll = useCallback((e) => {
+    shellScrollYRef.current = e?.nativeEvent?.contentOffset?.y || 0;
+  }, []);
 
   let body = null;
   if (resolvedScreen === 'profile') {
@@ -105,6 +205,7 @@ function AuthenticatedWorkspace() {
       <DashboardScreen
         workspaceModules={visibleWorkspaceModules}
         onNavigateTab={navigateToScreen}
+        pendingApprovalsCount={pendingApprovalsCount}
       />
     );
   } else if (resolvedScreen === 'sales') {
@@ -145,15 +246,26 @@ function AuthenticatedWorkspace() {
         onRefreshConfigChange={setReportsRefreshConfig}
       />
     );
+  } else if (resolvedScreen === 'approvals') {
+    body = (
+      <ApprovalsScreen
+        onBackToDashboard={handleBackToDashboard}
+        onDecided={handleApprovalsDecided}
+        onStickyBarChange={setApprovalsStickyBar}
+        onRefreshConfigChange={handleApprovalsRefreshConfigChange}
+        registerLeaveGuard={registerLeaveGuard}
+        getScrollOffset={getShellScrollOffset}
+        onScrollToY={handleShellScrollToTop}
+        onScrollToEnd={handleShellScrollToEnd}
+      />
+    );
   } else if (resolvedScreen === 'settings') {
     body = (
       <SettingsScreen
-        onBackToDashboard={() => navigateToScreen('dashboard')}
+        onBackToDashboard={handleBackToDashboard}
         onStickyBarChange={setSettingsStickyBar}
         onRefreshConfigChange={setSettingsRefreshConfig}
-        onRegisterLeaveGuard={(fn) => {
-          leaveGuardRef.current = fn;
-        }}
+        onRegisterLeaveGuard={registerLeaveGuard}
       />
     );
   } else {
@@ -172,28 +284,27 @@ function AuthenticatedWorkspace() {
         ? reportsRefreshConfig
         : resolvedScreen === 'settings'
           ? settingsRefreshConfig
-          : null;
+          : resolvedScreen === 'approvals'
+            ? approvalsRefreshConfig
+            : null;
 
   return (
     <AppShell
       tabs={visibleTabs}
       activeScreen={resolvedScreen}
-      onSelectTab={(tabKey) => navigateToScreen(tabKey)}
-      onOpenProfile={() => navigateToScreen('profile')}
-      onBeforeSwitchStore={(proceed) => {
-        if (resolvedScreen === 'settings' && typeof leaveGuardRef.current === 'function') {
-          leaveGuardRef.current(proceed);
-        } else {
-          proceed();
-        }
-      }}
+      onSelectTab={navigateToScreen}
+      onOpenProfile={handleOpenProfile}
+      onBeforeSwitchStore={handleBeforeSwitchStore}
       scrollRef={shellScrollRef}
+      onScroll={handleShellScroll}
       refreshConfig={activeRefreshConfig}
       stickyFooter={
         resolvedScreen === 'billing' && billingStickyBar ? (
           <BillStickyBar {...billingStickyBar} />
         ) : resolvedScreen === 'settings' && settingsStickyBar ? (
           <SaveStickyBar {...settingsStickyBar} />
+        ) : resolvedScreen === 'approvals' && approvalsStickyBar ? (
+          <ApprovalsStickyBar {...approvalsStickyBar} />
         ) : null
       }
     >

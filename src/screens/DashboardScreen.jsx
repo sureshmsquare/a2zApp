@@ -29,7 +29,11 @@ function getDisplayFirstName(name) {
   return match ? match[0] : 'User';
 }
 
-export default function DashboardScreen({ workspaceModules, onNavigateTab }) {
+export default function DashboardScreen({
+  workspaceModules,
+  onNavigateTab,
+  pendingApprovalsCount = 0,
+}) {
   const { user, role, selectedStore, recordActivity } = useAuth();
 
   const firstName = getDisplayFirstName(user?.name);
@@ -41,6 +45,11 @@ export default function DashboardScreen({ workspaceModules, onNavigateTab }) {
   const visibleWorkspaceModules = Array.isArray(workspaceModules)
     ? workspaceModules
     : getVisibleWorkspaceModulesForUser(user);
+
+  const badgeCount =
+    role === 'admin' && Number(pendingApprovalsCount) > 0
+      ? Number(pendingApprovalsCount)
+      : 0;
 
   const canCreateBill =
     role === 'admin' ||
@@ -198,6 +207,14 @@ export default function DashboardScreen({ workspaceModules, onNavigateTab }) {
                         {mod.subtitle}
                       </Text>
                     </View>
+
+                    {mod.key === 'approvals' && badgeCount > 0 ? (
+                      <View style={styles.pendingPill}>
+                        <Text style={styles.pendingPillText}>
+                          {badgeCount > 99 ? '99+' : badgeCount}
+                        </Text>
+                      </View>
+                    ) : null}
 
                     <Ionicons name="chevron-forward" size={18} color="#64748b" />
                   </Pressable>
@@ -463,5 +480,19 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     backgroundColor: '#f3ebe2',
+  },
+  pendingPill: {
+    minWidth: 24,
+    height: 24,
+    paddingHorizontal: 7,
+    borderRadius: 12,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pendingPillText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
   },
 });

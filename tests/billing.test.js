@@ -41,7 +41,7 @@ function loadTranspiledModule(entryFile, { env = {}, mocks = {}, isDev = false }
       }
 
       if (request.startsWith('.')) {
-        if (/\.(png|jpe?g|webp|gif)$/i.test(request)) {
+        if (/\.(png|jpe?g|webp|gif|wav|mp3|ogg|m4a)$/i.test(request)) {
           return { uri: request };
         }
         const candidates = [
@@ -865,6 +865,14 @@ describe('a2zApp Phase 2 Billing Foundation', () => {
           CameraView: 'CameraView',
           useCameraPermissions: () => [null, async () => ({ granted: false })],
         },
+        'expo-audio': {
+          createAudioPlayer: () => ({ currentTime: 0, play() {}, seekTo: async () => {}, remove() {} }),
+          setAudioModeAsync: async () => {},
+        },
+        'expo-haptics': {
+          ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+          impactAsync: async () => {},
+        },
         'expo-image-picker': {
           launchCameraAsync: async () => ({ canceled: true }),
           launchImageLibraryAsync: async () => ({ canceled: true }),
@@ -995,6 +1003,14 @@ describe('a2zApp Phase 2 Billing Foundation', () => {
         'expo-camera': {
           CameraView: 'CameraView',
           useCameraPermissions: () => [null, async () => ({ granted: false })],
+        },
+        'expo-audio': {
+          createAudioPlayer: () => ({ currentTime: 0, play() {}, seekTo: async () => {}, remove() {} }),
+          setAudioModeAsync: async () => {},
+        },
+        'expo-haptics': {
+          ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+          impactAsync: async () => {},
         },
         'expo-image-picker': {
           launchCameraAsync: async () => ({ canceled: true }),

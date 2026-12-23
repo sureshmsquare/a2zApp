@@ -18,9 +18,19 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../hooks/useAuth';
 import { itemApi } from '../../api/itemApi';
 import { classifyBillingError } from '../../utils/billingHelpers';
+import {
+  ERROR_FEEDBACK_DURATION_MS,
+  SCAN_COOLDOWN_MS,
+  SUCCESS_FRAME_DURATION_MS,
+  SUCCESS_OVERLAY_DURATION_MS,
+  createScannerAudioPlayer,
+  extractAddedLineQuantity,
+  playScanSuccessSound,
+  releaseScannerAudioPlayer,
+  triggerScanSuccessHaptic,
+} from '../../utils/scannerFeedback';
 import { COLORS } from '../../utils/theme';
 
-const SCAN_COOLDOWN_MS = 1800;
 const SUPPORTED_BARCODE_TYPES = [
   'ean13',
   'ean8',
@@ -50,28 +60,61 @@ export default function BarcodeScannerModal({
   const [torchOn, setTorchOn] = useState(false);
   const [continuousMode, setContinuousMode] = useState(true);
   const [manualCode, setManualCode] = useState('');
-  const [processingCode, setProcessingCode] = useState('');
-  const [scanStatus, setScanStatus] = useState(null); // { type: 'success' | 'error' | 'warning', message }
+  const [inFlightCount, setInFlightCount] = useState(0);
+  const [isManualPending, setIsManualPending] = useState(false);
+  const [frameStatus, setFrameStatus] = useState('idle'); // 'idle' | 'success' | 'error'
+  const [overlayFeedback, setOverlayFeedback] = useState(null); // { type: 'success' | 'error', message }
+  const [scanStatus, setScanStatus] = useState(null); // { type: 'success' | 'error', message }
   const [scannedCount, setScannedCount] = useState(0);
 
-  const inFlightRef = useRef(false);
-  const lastScanRef = useRef({ code: '', at: 0 });
+  const inFlightCodesRef = useRef(new Set());
+  const lastAcceptedAtRef = useRef(new Map());
+  const frameTimerRef = useRef(null);
+  const overlayTimerRef = useRef(null);
+  const playerRef = useRef(null);
   const isMountedRef = useRef(true);
   const visibleRef = useRef(visible);
+
+  const clearFeedbackTimers = useCallback(() => {
+    if (frameTimerRef.current) {
+      clearTimeout(frameTimerRef.current);
+      frameTimerRef.current = null;
+    }
+    if (overlayTimerRef.current) {
+      clearTimeout(overlayTimerRef.current);
+      overlayTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      clearFeedbackTimers();
     };
-  }, []);
+  }, [clearFeedbackTimers]);
 
   useEffect(() => {
     visibleRef.current = visible;
     if (!visible) {
-      inFlightRef.current = false;
-      lastScanRef.current = { code: '', at: 0 };
+      clearFeedbackTimers();
+      inFlightCodesRef.current.clear();
+      lastAcceptedAtRef.current.clear();
     }
+  }, [visible, clearFeedbackTimers]);
+
+  // Preload offline POS beep player while modal is visible and release cleanly on close/unmount
+  useEffect(() => {
+    if (!visible) return undefined;
+    const player = createScannerAudioPlayer();
+    playerRef.current = player;
+
+    return () => {
+      if (playerRef.current === player) {
+        playerRef.current = null;
+      }
+      releaseScannerAudioPlayer(player);
+    };
   }, [visible]);
 
   useEffect(() => {
@@ -86,37 +129,103 @@ export default function BarcodeScannerModal({
     };
   }, []);
 
+  const showSuccessFeedback = useCallback(
+    (productName, totalQty) => {
+      clearFeedbackTimers();
+      playScanSuccessSound(playerRef.current);
+      triggerScanSuccessHaptic();
+
+      const msg = `✓ ${productName} added (+1) | Qty: ${totalQty}`;
+      if (!isMountedRef.current) return;
+
+      setFrameStatus('success');
+      setOverlayFeedback({ type: 'success', message: msg });
+      setScanStatus({ type: 'success', message: msg });
+
+      frameTimerRef.current = setTimeout(() => {
+        frameTimerRef.current = null;
+        if (isMountedRef.current) {
+          setFrameStatus('idle');
+        }
+      }, SUCCESS_FRAME_DURATION_MS);
+
+      overlayTimerRef.current = setTimeout(() => {
+        overlayTimerRef.current = null;
+        if (isMountedRef.current) {
+          setOverlayFeedback(null);
+        }
+      }, SUCCESS_OVERLAY_DURATION_MS);
+    },
+    [clearFeedbackTimers]
+  );
+
+  const showErrorFeedback = useCallback(
+    (message) => {
+      clearFeedbackTimers();
+      if (!isMountedRef.current) return;
+
+      setFrameStatus('error');
+      setOverlayFeedback({ type: 'error', message });
+      setScanStatus({ type: 'error', message });
+
+      frameTimerRef.current = setTimeout(() => {
+        frameTimerRef.current = null;
+        if (isMountedRef.current) {
+          setFrameStatus('idle');
+        }
+      }, ERROR_FEEDBACK_DURATION_MS);
+
+      overlayTimerRef.current = setTimeout(() => {
+        overlayTimerRef.current = null;
+        if (isMountedRef.current) {
+          setOverlayFeedback(null);
+        }
+      }, ERROR_FEEDBACK_DURATION_MS);
+    },
+    [clearFeedbackTimers]
+  );
+
   const handleClose = useCallback(() => {
-    inFlightRef.current = false;
-    lastScanRef.current = { code: '', at: 0 };
+    clearFeedbackTimers();
+    inFlightCodesRef.current.clear();
+    lastAcceptedAtRef.current.clear();
     setTorchOn(false);
-    setProcessingCode('');
+    setInFlightCount(0);
+    setIsManualPending(false);
+    setFrameStatus('idle');
+    setOverlayFeedback(null);
     setScanStatus(null);
     setManualCode('');
     setScannedCount(0);
     onClose?.();
-  }, [onClose]);
+  }, [clearFeedbackTimers, onClose]);
 
   const processBarcodeValue = useCallback(
     async (rawCode, { fromCamera = false } = {}) => {
       const cleanCode = String(rawCode || '').trim();
-      if (!cleanCode || disabled || inFlightRef.current || !visibleRef.current) {
+      if (!cleanCode || disabled || !visibleRef.current) {
         return;
       }
 
+      // Per-barcode in-flight guard blocks concurrent async duplicates without blocking other codes
+      if (inFlightCodesRef.current.has(cleanCode)) {
+        return;
+      }
+
+      // 1000ms per-barcode cooldown ignores duplicate camera scans without restarting cooldown
       const now = Date.now();
-      if (
-        fromCamera &&
-        lastScanRef.current.code === cleanCode &&
-        now - lastScanRef.current.at < SCAN_COOLDOWN_MS
-      ) {
+      const lastAcceptedAt = lastAcceptedAtRef.current.get(cleanCode);
+      if (fromCamera && lastAcceptedAt !== undefined && now - lastAcceptedAt < SCAN_COOLDOWN_MS) {
         return;
       }
 
-      inFlightRef.current = true;
-      lastScanRef.current = { code: cleanCode, at: now };
-      setProcessingCode(cleanCode);
-      setScanStatus(null);
+      inFlightCodesRef.current.add(cleanCode);
+      if (isMountedRef.current) {
+        setInFlightCount(inFlightCodesRef.current.size);
+        if (!fromCamera) {
+          setIsManualPending(true);
+        }
+      }
       recordActivity?.();
 
       try {
@@ -125,21 +234,17 @@ export default function BarcodeScannerModal({
         const itemId = item?._id || item?.id || item?.itemId;
 
         if (!itemId) {
-          if (isMountedRef.current) {
-            setScanStatus({
-              type: 'error',
-              message: `No active item found for code "${cleanCode}".`,
-            });
+          if (isMountedRef.current && visibleRef.current) {
+            showErrorFeedback(`No active item found for code "${cleanCode}".`);
           }
           return;
         }
 
         if (item.isActive === false) {
-          if (isMountedRef.current) {
-            setScanStatus({
-              type: 'error',
-              message: `Item "${item.name || cleanCode}" is inactive and cannot be billed.`,
-            });
+          if (isMountedRef.current && visibleRef.current) {
+            showErrorFeedback(
+              `Item "${item.name || cleanCode}" is inactive and cannot be billed.`
+            );
           }
           return;
         }
@@ -150,22 +255,21 @@ export default function BarcodeScannerModal({
           unitType: 'UNIT',
         });
 
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || !visibleRef.current) return;
 
         if (addRes?.success === false) {
-          setScanStatus({
-            type: 'error',
-            message: addRes?.message || 'Unable to add scanned item to draft.',
-          });
+          showErrorFeedback(addRes?.message || 'Unable to add scanned item to draft.');
           return;
         }
 
-        const actionLabel = addRes?.mergedInto ? 'Incremented' : 'Added';
+        // Mark cooldown only after item addition is accepted so failed scans stay immediately retryable
+        lastAcceptedAtRef.current.set(cleanCode, Date.now());
+        const productName = item.name || cleanCode;
+        const updatedQty = extractAddedLineQuantity(addRes, itemId, 'UNIT');
+
         setScannedCount((prev) => prev + 1);
-        setScanStatus({
-          type: 'success',
-          message: `${actionLabel} ${item.name || cleanCode} (+1)`,
-        });
+        showSuccessFeedback(productName, updatedQty);
+
         if (!fromCamera) {
           setManualCode('');
         }
@@ -178,27 +282,35 @@ export default function BarcodeScannerModal({
           err,
           `No active item found for code "${cleanCode}".`
         );
-        if (isMountedRef.current) {
-          setScanStatus({
-            type: 'error',
-            message: classified.message,
-          });
+        if (isMountedRef.current && visibleRef.current) {
+          showErrorFeedback(classified.message);
         }
       } finally {
-        inFlightRef.current = false;
+        inFlightCodesRef.current.delete(cleanCode);
         if (isMountedRef.current) {
-          setProcessingCode('');
+          setInFlightCount(inFlightCodesRef.current.size);
+          if (!fromCamera) {
+            setIsManualPending(false);
+          }
         }
       }
     },
-    [continuousMode, disabled, handleClose, onAddScannedItem, recordActivity]
+    [
+      continuousMode,
+      disabled,
+      handleClose,
+      onAddScannedItem,
+      recordActivity,
+      showErrorFeedback,
+      showSuccessFeedback,
+    ]
   );
 
   const handleCameraBarcodeScanned = useCallback(
     (result) => {
       const code = result?.data;
-      if (!code) return;
-      processBarcodeValue(code, { fromCamera: true });
+      if (!code) return undefined;
+      return processBarcodeValue(code, { fromCamera: true });
     },
     [processBarcodeValue]
   );
@@ -311,15 +423,37 @@ export default function BarcodeScannerModal({
                   facing="back"
                   enableTorch={torchOn}
                   barcodeScannerSettings={{ barcodeTypes: SUPPORTED_BARCODE_TYPES }}
-                  onBarcodeScanned={
-                    processingCode ? undefined : handleCameraBarcodeScanned
-                  }
+                  onBarcodeScanned={disabled ? undefined : handleCameraBarcodeScanned}
                 >
-                  <View style={styles.reticleOverlay}>
-                    <View style={styles.reticleFrame} />
+                  <View style={styles.reticleOverlay} pointerEvents="none">
+                    {overlayFeedback ? (
+                      <View
+                        testID="scanner-feedback-overlay"
+                        style={[
+                          styles.previewToast,
+                          overlayFeedback.type === 'success'
+                            ? styles.previewToastSuccess
+                            : styles.previewToastError,
+                        ]}
+                        accessibilityLiveRegion="polite"
+                      >
+                        <Text style={styles.previewToastText} numberOfLines={2}>
+                          {overlayFeedback.message}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    <View
+                      testID="scanner-frame"
+                      style={[
+                        styles.reticleFrame,
+                        frameStatus === 'success' && styles.reticleFrameSuccess,
+                        frameStatus === 'error' && styles.reticleFrameError,
+                      ]}
+                    />
                     <Text style={styles.reticleHint}>
-                      {processingCode
-                        ? `Checking ${processingCode}...`
+                      {inFlightCount > 0
+                        ? 'Checking barcode...'
                         : 'Align barcode inside frame'}
                     </Text>
                   </View>
@@ -360,7 +494,7 @@ export default function BarcodeScannerModal({
               <Text style={styles.manualLabel}>Manual barcode / product code</Text>
               <View style={styles.manualRow}>
                 <TextInput
-                  editable={!disabled && !processingCode}
+                  editable={!disabled && !isManualPending}
                   value={manualCode}
                   onChangeText={setManualCode}
                   placeholder="Enter barcode or product code..."
@@ -372,16 +506,15 @@ export default function BarcodeScannerModal({
                   onSubmitEditing={() => processBarcodeValue(manualCode, { fromCamera: false })}
                 />
                 <Pressable
-                  disabled={disabled || !manualCode.trim() || Boolean(processingCode)}
+                  disabled={disabled || !manualCode.trim() || isManualPending}
                   onPress={() => processBarcodeValue(manualCode, { fromCamera: false })}
                   style={({ pressed }) => [
                     styles.manualBtn,
                     pressed && styles.pressed,
-                    (disabled || !manualCode.trim() || Boolean(processingCode)) &&
-                      styles.disabled,
+                    (disabled || !manualCode.trim() || isManualPending) && styles.disabled,
                   ]}
                 >
-                  {processingCode ? (
+                  {isManualPending ? (
                     <ActivityIndicator size="small" color="#ffffff" />
                   ) : (
                     <Text style={styles.manualBtnText}>Add</Text>
@@ -511,15 +644,51 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(15, 23, 42, 0.22)',
+    paddingHorizontal: 12,
     gap: 10,
+  },
+  previewToast: {
+    position: 'absolute',
+    top: 10,
+    alignSelf: 'center',
+    maxWidth: '94%',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    zIndex: 2,
+  },
+  previewToastSuccess: {
+    backgroundColor: 'rgba(21, 128, 61, 0.94)',
+    borderColor: '#4ade80',
+  },
+  previewToastError: {
+    backgroundColor: 'rgba(185, 28, 28, 0.94)',
+    borderColor: '#f87171',
+  },
+  previewToastText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#ffffff',
+    textAlign: 'center',
   },
   reticleFrame: {
     width: '74%',
     height: 110,
-    borderWidth: 2,
+    borderWidth: 2.5,
     borderColor: COLORS.primary,
     borderRadius: 14,
     backgroundColor: 'transparent',
+  },
+  reticleFrameSuccess: {
+    borderColor: '#22c55e',
+    borderWidth: 3,
+    backgroundColor: 'rgba(34, 197, 94, 0.12)',
+  },
+  reticleFrameError: {
+    borderColor: '#ef4444',
+    borderWidth: 3,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
   },
   reticleHint: {
     fontSize: 12,
@@ -651,4 +820,3 @@ const styles = StyleSheet.create({
     opacity: 0.48,
   },
 });
-

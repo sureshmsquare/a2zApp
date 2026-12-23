@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -15,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../hooks/useAuth';
 import { COLORS } from '../utils/theme';
 
+const HEADER_BRAND_LOGO = require('../../assets/branding/retaila2z-logo-clean.png');
 const NOOP_REFRESH = () => {};
 
 function getInitials(name) {
@@ -124,9 +126,13 @@ export default function AppShell({
             </View>
           </Pressable>
           <View style={styles.brandTextWrap}>
-            <Text style={styles.brandTitle}>
-              Retail<Text style={styles.brandTitleAccent}>A2Z</Text>
-            </Text>
+            <Image
+              source={HEADER_BRAND_LOGO}
+              resizeMode="contain"
+              accessibilityLabel="RetailA2Z"
+              accessibilityIgnoresInvertColors
+              style={styles.brandLogo}
+            />
             <Pressable
               onPress={() => {
                 recordActivity();
@@ -353,17 +359,12 @@ const styles = StyleSheet.create({
   },
   brandTextWrap: {
     flex: 1,
-    gap: 3,
+    gap: 4,
   },
-  brandTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#0b1220',
-    letterSpacing: -0.5,
-    lineHeight: 25,
-  },
-  brandTitleAccent: {
-    color: COLORS.primary,
+  brandLogo: {
+    width: 118,
+    height: 35,
+    alignSelf: 'flex-start',
   },
   storeSelectorPill: {
     flexDirection: 'row',

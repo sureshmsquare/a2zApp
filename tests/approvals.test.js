@@ -34,7 +34,7 @@ function loadTranspiledModule(entryFile, { mocks = {} } = {}) {
         return mocks[request];
       }
       if (request.startsWith('.')) {
-        if (/\.(png|jpe?g|webp|gif)$/i.test(request)) {
+        if (/\.(png|jpe?g|webp|gif|wav|mp3|ogg|m4a)$/i.test(request)) {
           return { uri: request };
         }
         const candidates = [
@@ -132,6 +132,14 @@ function createFullMocks(extraMocks = {}) {
     'expo-camera': {
       CameraView: C('CameraView'),
       useCameraPermissions: () => [{ granted: true }, async () => ({ granted: true })],
+    },
+    'expo-audio': {
+      createAudioPlayer: () => ({ currentTime: 0, play() {}, seekTo: async () => {}, remove() {} }),
+      setAudioModeAsync: async () => {},
+    },
+    'expo-haptics': {
+      ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+      impactAsync: async () => {},
     },
     'expo-print': { printAsync: async () => {}, printToFileAsync: async () => ({ uri: '' }) },
     'expo-sharing': { isAvailableAsync: async () => false, shareAsync: async () => {} },

@@ -33,7 +33,7 @@ function loadTranspiledModule(entryFile, { mocks = {}, isDev = false } = {}) {
         return mocks[request];
       }
       if (request.startsWith('.')) {
-        if (/\.(png|jpe?g|webp|gif)$/i.test(request)) return { uri: request };
+        if (/\.(png|jpe?g|webp|gif|wav|mp3|ogg|m4a)$/i.test(request)) return { uri: request };
         const candidates = [
           path.resolve(localDir, request),
           path.resolve(localDir, `${request}.js`),
@@ -675,6 +675,14 @@ describe('a2zApp Phase 3 Core Billing Workflows', () => {
       'expo-camera': {
         CameraView: 'CameraView',
         useCameraPermissions: () => [null, async () => ({ granted: false })],
+      },
+      'expo-audio': {
+        createAudioPlayer: () => ({ currentTime: 0, play() {}, seekTo: async () => {}, remove() {} }),
+        setAudioModeAsync: async () => {},
+      },
+      'expo-haptics': {
+        ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+        impactAsync: async () => {},
       },
       'expo-image-picker': {
         launchCameraAsync: async () => ({ canceled: true }),

@@ -41,7 +41,7 @@ function loadTranspiledModule(entryFile, { env = {}, mocks = {}, isDev = false }
       }
 
       if (request.startsWith('.')) {
-        if (/\.(png|jpe?g|webp|gif)$/i.test(request)) {
+        if (/\.(png|jpe?g|webp|gif|wav|mp3|ogg|m4a)$/i.test(request)) {
           return { uri: request };
         }
         const candidates = [
@@ -454,6 +454,14 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
           CameraView: 'CameraView',
           useCameraPermissions: () => [null, async () => ({ granted: false })],
         },
+        'expo-audio': {
+          createAudioPlayer: () => ({ currentTime: 0, play() {}, seekTo: async () => {}, remove() {} }),
+          setAudioModeAsync: async () => {},
+        },
+        'expo-haptics': {
+          ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+          impactAsync: async () => {},
+        },
         'expo-image-picker': {
           launchCameraAsync: async () => ({ canceled: true }),
           launchImageLibraryAsync: async () => ({ canceled: true }),
@@ -553,6 +561,14 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
         'expo-camera': {
           CameraView: 'CameraView',
           useCameraPermissions: () => [null, async () => ({ granted: false })],
+        },
+        'expo-audio': {
+          createAudioPlayer: () => ({ currentTime: 0, play() {}, seekTo: async () => {}, remove() {} }),
+          setAudioModeAsync: async () => {},
+        },
+        'expo-haptics': {
+          ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+          impactAsync: async () => {},
         },
         'expo-image-picker': {
           launchCameraAsync: async () => ({ canceled: true }),
@@ -682,11 +698,15 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
         if (node.type === 'Image' && String(node.props?.source?.uri || '').includes('dashboard-shop-illustration.png')) {
           shopImages.push({ resizeMode: node.props.resizeMode, style: st });
         }
+        if (node.type === 'Image' && String(node.props?.source?.uri || '').includes('retaila2z-logo-clean.png')) {
+          headerLogos.push({ resizeMode: node.props.resizeMode, style: st });
+        }
         if (typeof node.type === 'function' && node.type.name === 'DashboardMetrics') {
           metricsElements.push(node.props || {});
         }
         walk(node.props?.children);
       }
+      const headerLogos = [];
       walk(shellTree);
 
       assert.equal(scrollPaddingHorizontal, 16);
@@ -701,6 +721,13 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       assert.equal(shopImages[0].resizeMode, 'contain');
       assert.equal(shopImages[0].style.width, '100%');
       assert.equal(shopImages[0].style.height, '100%');
+      assert.equal(headerLogos.length, 1);
+      assert.equal(headerLogos[0].resizeMode, 'contain');
+      assert.equal(headerLogos[0].style.width, 118);
+      assert.equal(headerLogos[0].style.height, 35);
+      assert.equal(headerLogos[0].style.alignSelf, 'flex-start');
+      assert.ok(!allTexts.includes('RetailA2Z'));
+      assert.ok(allTexts.includes('RetailA2Z Main Store'));
       assert.match(avatarTexts[0], /^[A-Z]{1,2}$/);
       assert.equal(avatarTexts[0], 'SU');
       assert.ok(allTexts.includes('Hello, Suresh'));
@@ -711,6 +738,103 @@ describe('a2zApp Security, Environment & Auth API Contract', () => {
       assert.equal(metricsElements[0].showCollections, true);
       assert.equal(metricsElements[0].showOutstanding, true);
       assert.equal(metricsElements[0].showOverdue, true);
+    } finally {
+      loader.cleanup();
+    }
+  });
+
+  it('renders RetailA2Z logo above storefront without old tagline and centered Powered by MSquare Software footer on LoginScreen', () => {
+    const React = require('react');
+    const rnStub = {
+      ActivityIndicator: 'ActivityIndicator',
+      Image: 'Image',
+      KeyboardAvoidingView: 'KeyboardAvoidingView',
+      Platform: { OS: 'android' },
+      Pressable: 'Pressable',
+      ScrollView: 'ScrollView',
+      StyleSheet: { create: (s) => s },
+      Text: 'Text',
+      TextInput: 'TextInput',
+      View: 'View',
+      useWindowDimensions: () => ({ width: 360, height: 780 }),
+    };
+
+    const loader = loadTranspiledModule('src/screens/LoginScreen.jsx', {
+      mocks: {
+        react: Object.assign({}, React, {
+          useState: (init) => [init, () => {}],
+          useRef: (init) => ({ current: init }),
+        }),
+        'react-native': rnStub,
+        'react-native-safe-area-context': {
+          useSafeAreaInsets: () => ({ top: 24, bottom: 16, left: 0, right: 0 }),
+        },
+        '@expo/vector-icons': { Ionicons: 'Ionicons' },
+        '../hooks/useAuth': {
+          useAuth: () => ({
+            login: async () => {},
+            sessionNotice: '',
+            clearSessionNotice: () => {},
+          }),
+        },
+      },
+      isDev: false,
+    });
+
+    try {
+      const LoginScreen = loader.exports.default;
+      const tree = LoginScreen({});
+      const images = [];
+      const texts = [];
+      let footerTextNode = null;
+      let footerRowStyle = null;
+
+      const flatten = (ch) => {
+        if (typeof ch === 'string' || typeof ch === 'number') return String(ch);
+        if (Array.isArray(ch)) return ch.map(flatten).join('');
+        if (ch && typeof ch === 'object' && ch.type === 'Text') return flatten(ch.props?.children);
+        return '';
+      };
+
+      function walk(node) {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) return node.forEach(walk);
+        const st = Array.isArray(node.props?.style)
+          ? Object.assign({}, ...node.props.style.filter(Boolean))
+          : node.props?.style || {};
+        if (node.type === 'Image') {
+          images.push({ uri: String(node.props?.source?.uri || ''), resizeMode: node.props?.resizeMode, style: st });
+        }
+        if (node.type === 'Text') {
+          const full = flatten(node.props?.children);
+          texts.push(full);
+          if (full.includes('Powered by') && full.includes('MSquare Software')) {
+            footerTextNode = node;
+          }
+        }
+        if (st.flexDirection === 'row' && st.justifyContent === 'center' && st.alignItems === 'center') {
+          footerRowStyle = st;
+        }
+        walk(node.props?.children);
+      }
+      walk(tree);
+
+      assert.ok(images.some((img) => img.uri.includes('retaila2z-logo-clean.png') && img.resizeMode === 'contain'));
+      assert.ok(images.some((img) => img.uri.includes('login-storefront-bg.jpg') && img.resizeMode === 'cover'));
+      assert.ok(images.some((img) => img.uri.includes('a2z-logo-poweredby-clean.png') && img.resizeMode === 'contain'));
+      assert.ok(!texts.includes('Billing, inventory & collections'));
+      assert.ok(!texts.includes('RetailA2Z'));
+      assert.ok(texts.includes('Login'));
+      assert.ok(footerTextNode);
+      assert.equal(footerTextNode.props?.style?.fontWeight, '400');
+      const boldChild = Array.isArray(footerTextNode.props?.children)
+        ? footerTextNode.props.children.find((c) => c && typeof c === 'object' && c.type === 'Text')
+        : null;
+      assert.ok(boldChild);
+      assert.equal(boldChild.props?.children, 'MSquare Software');
+      assert.equal(boldChild.props?.style?.fontWeight, '700');
+      assert.ok(footerRowStyle);
+      assert.equal(footerRowStyle.justifyContent, 'center');
     } finally {
       loader.cleanup();
     }

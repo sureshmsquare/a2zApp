@@ -18,6 +18,9 @@ import { useAuth } from '../hooks/useAuth';
 import { COLORS } from '../utils/theme';
 
 const STOREFRONT_HERO = require('../../assets/login-storefront-bg.jpg');
+const RETAIL_A2Z_LOGO = require('../../assets/branding/retaila2z-logo-clean.png');
+const POWERED_BY_LOGO = require('../../assets/branding/a2z-logo-poweredby-clean.png');
+const LOGO_ASPECT_RATIO = 1363 / 408;
 const HERO_ASPECT_RATIO = 864 / 1152;
 const HERO_ROOF_TOP_RATIO = 0.305;
 const HERO_STEP_BOTTOM_RATIO = 0.735;
@@ -58,8 +61,10 @@ export default function LoginScreen() {
 
   const heroRenderWidth = Math.min(windowWidth, 480);
   const naturalHeroHeight = Math.round(heroRenderWidth / HERO_ASPECT_RATIO);
-  const headerTopPadding = Math.max(insets.top, 12) + 8;
-  const headerReserveHeight = headerTopPadding + 78;
+  const logoWidth = Math.min(248, Math.max(190, Math.round(heroRenderWidth * 0.64)));
+  const logoHeight = Math.round(logoWidth / LOGO_ASPECT_RATIO);
+  const headerTopPadding = Math.max(insets.top, 12) + 10;
+  const headerReserveHeight = headerTopPadding + logoHeight + 12;
   const storefrontSpan = Math.round(
     naturalHeroHeight * (HERO_STEP_BOTTOM_RATIO - HERO_ROOF_TOP_RATIO)
   );
@@ -141,12 +146,13 @@ export default function LoginScreen() {
             />
 
             <View style={[styles.brandOverlay, { paddingTop: headerTopPadding }]}>
-              <Text style={styles.heroTitle}>
-                Retail<Text style={styles.heroAccent}>A2Z</Text>
-              </Text>
-              <Text style={styles.heroSubtitle}>
-                Billing, inventory & collections
-              </Text>
+              <Image
+                source={RETAIL_A2Z_LOGO}
+                resizeMode="contain"
+                accessibilityLabel="RetailA2Z - Billing & CRM. Simplified."
+                accessibilityIgnoresInvertColors
+                style={{ width: logoWidth, height: logoHeight }}
+              />
             </View>
           </View>
 
@@ -279,6 +285,22 @@ export default function LoginScreen() {
                 )}
               </Pressable>
             </View>
+
+            {/* Login Footer */}
+            <View style={styles.footerWrap}>
+              <View style={styles.poweredByRow}>
+                <Image
+                  source={POWERED_BY_LOGO}
+                  resizeMode="contain"
+                  accessibilityIgnoresInvertColors
+                  style={styles.poweredByLogo}
+                />
+                <Text style={styles.poweredByText}>
+                  Powered by{' '}
+                  <Text style={styles.poweredByBrand}>MSquare Software</Text>
+                </Text>
+              </View>
+            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -327,25 +349,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     zIndex: 2,
   },
-  heroTitle: {
-    fontSize: 38,
-    fontWeight: '800',
-    color: '#0b1220',
-    letterSpacing: -0.9,
-    textAlign: 'center',
-  },
-  heroAccent: {
-    color: '#f57214',
-  },
-  heroSubtitle: {
-    marginTop: 2,
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#475569',
-    textAlign: 'center',
-  },
   sheetCard: {
     flex: 1,
+    justifyContent: 'space-between',
     marginTop: -SHEET_OVERLAP,
     backgroundColor: COLORS.surface,
     borderTopLeftRadius: 30,
@@ -362,6 +368,30 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 460,
     alignSelf: 'center',
+  },
+  footerWrap: {
+    width: '100%',
+    alignItems: 'center',
+    marginTop: 28,
+  },
+  poweredByRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  poweredByLogo: {
+    width: 30,
+    height: 30,
+  },
+  poweredByText: {
+    fontSize: 13.5,
+    fontWeight: '400',
+    color: '#475569',
+  },
+  poweredByBrand: {
+    fontWeight: '700',
+    color: '#1e293b',
   },
   cardTitle: {
     fontSize: 28,

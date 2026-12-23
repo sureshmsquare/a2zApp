@@ -1,12 +1,13 @@
 {
   "expo": {
-    "name": "a2zApp",
+    "name": "RetailA2Z",
     "slug": "a2zApp",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/branding/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
+      "bundleIdentifier": "com.retaila2z.app",
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Allow RetailA2Z to scan item barcodes and capture bill photos.",
@@ -14,14 +15,16 @@
       }
     },
     "android": {
+      "package": "com.retaila2z.app",
+      "versionCode": 1,
+      "icon": "./assets/branding/icon.png",
       "permissions": [
         "android.permission.CAMERA"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "foregroundImage": "./assets/branding/android-foreground.png",
+        "monochromeImage": "./assets/branding/android-monochrome.png",
+        "backgroundColor": "#FFFFFF"
       }
     },
     "web": {
@@ -46,7 +49,32 @@
         }
       ],
       "expo-document-picker",
-      "expo-sharing"
-    ]
+      "expo-sharing",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/branding/splash.png",
+          "imageWidth": 288,
+          "resizeMode": "contain",
+          "backgroundColor": "#FFFFFF"
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
+    ],
+    "extra": {
+      "apiBaseUrl": "https://api.retaila2z.com/api",
+      "eas": {
+        "projectId": "f37aca63-72d5-4af6-853c-da74d990e3e6"
+      }
+    },
+    "owner": "sureshsalve2001s-team"
   }
 }

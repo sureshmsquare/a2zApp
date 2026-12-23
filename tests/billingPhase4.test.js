@@ -33,7 +33,7 @@ function loadTranspiledModule(entryFile, { mocks = {}, isDev = false } = {}) {
         return mocks[request];
       }
       if (request.startsWith('.')) {
-        if (/\.(png|jpe?g|webp|gif)$/i.test(request)) return { uri: request };
+        if (/\.(png|jpe?g|webp|gif|wav|mp3|ogg|m4a)$/i.test(request)) return { uri: request };
         const candidates = [
           path.resolve(localDir, request),
           path.resolve(localDir, `${request}.js`),
@@ -502,6 +502,14 @@ describe('a2zApp Phase 4 Advanced Billing, Approvals, Payment & Receipt Print', 
           CameraView: 'CameraView',
           useCameraPermissions: () => [{ granted: true, canAskAgain: true }, async () => ({ granted: true })],
         },
+        'expo-audio': {
+          createAudioPlayer: () => ({ currentTime: 0, play() {}, seekTo: async () => {}, remove() {} }),
+          setAudioModeAsync: async () => {},
+        },
+        'expo-haptics': {
+          ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+          impactAsync: async () => {},
+        },
         '../../hooks/useAuth': {
           useAuth: () => ({ recordActivity: () => {} }),
         },
@@ -601,6 +609,342 @@ describe('a2zApp Phase 4 Advanced Billing, Approvals, Payment & Receipt Print', 
       )[0].props.onPress();
       assert.equal(addedPayloads.length, 2);
       assert.equal(closeCount, 1);
+    } finally {
+      harness.unmount();
+      scannerLoader.cleanup();
+    }
+  });
+
+  it('enforces 1000ms per-barcode cooldown (0/300/900/1000ms -> qty 2), allows rapid A->B->A (A=1,B=1), blocks concurrent async duplicates, shows 500ms green frame + 1.5s overlay, plays beep/haptic, and handles red error retry', async () => {
+    const { stub: rnStub } = createRnStub({ initialAppState: 'active' });
+    const harness = createHookHarness();
+
+    let fakeNow = 0;
+    const origNow = Date.now;
+    const origSetTimeout = global.setTimeout;
+    const origClearTimeout = global.clearTimeout;
+    let nextTimerId = 1;
+    const activeTimers = new Map();
+
+    Date.now = () => fakeNow;
+    global.setTimeout = (fn, delay = 0) => {
+      const id = nextTimerId++;
+      activeTimers.set(id, { id, runAt: fakeNow + Number(delay || 0), fn });
+      return id;
+    };
+    global.clearTimeout = (id) => {
+      activeTimers.delete(id);
+    };
+
+    const advanceClock = (ms) => {
+      fakeNow += ms;
+      while (true) {
+        const due = [...activeTimers.values()]
+          .filter((t) => t.runAt <= fakeNow)
+          .sort((a, b) => a.runAt - b.runAt);
+        if (due.length === 0) break;
+        for (const t of due) {
+          if (activeTimers.has(t.id)) {
+            activeTimers.delete(t.id);
+            t.fn();
+          }
+        }
+      }
+    };
+
+    const setClock = (absMs) => {
+      if (absMs < fakeNow) throw new Error('Fake clock cannot go backwards');
+      advanceClock(absMs - fakeNow);
+    };
+
+    let playCalls = 0;
+    let seekCalls = 0;
+    let removeCalls = 0;
+    let audioModeCalls = 0;
+    const hapticCalls = [];
+    const mockPlayer = {
+      currentTime: 0,
+      play() {
+        playCalls += 1;
+        this.currentTime = 0.095;
+      },
+      async seekTo(pos) {
+        seekCalls += 1;
+        this.currentTime = pos;
+      },
+      remove() {
+        removeCalls += 1;
+      },
+    };
+
+    const scanApiCalls = [];
+    const quantitiesByItemId = new Map();
+    let failUnknownError = false;
+    let deferredCodeA = null;
+
+    const scannerLoader = loadTranspiledModule('src/components/billing/BarcodeScannerModal.jsx', {
+      mocks: {
+        react: harness.reactStub,
+        'react-native': rnStub,
+        '@expo/vector-icons': { Ionicons: 'Ionicons' },
+        'expo-camera': {
+          CameraView: 'CameraView',
+          useCameraPermissions: () => [{ granted: true, canAskAgain: true }, async () => ({ granted: true })],
+        },
+        'expo-audio': {
+          createAudioPlayer: () => mockPlayer,
+          setAudioModeAsync: async () => {
+            audioModeCalls += 1;
+          },
+        },
+        'expo-haptics': {
+          ImpactFeedbackStyle: { Light: 'light', Medium: 'medium', Heavy: 'heavy' },
+          impactAsync: async (style) => {
+            hapticCalls.push(style);
+          },
+        },
+        '../../hooks/useAuth': {
+          useAuth: () => ({ recordActivity: () => {} }),
+        },
+        '../../api/itemApi': {
+          itemApi: {
+            async scanItem(code) {
+              scanApiCalls.push(code);
+              if (code === 'RETRY-ERR' && failUnknownError) {
+                const err = new Error('Item not found for barcode RETRY-ERR');
+                err.status = 404;
+                throw err;
+              }
+              if (code === 'DEFER-A' && deferredCodeA) {
+                return deferredCodeA.promise;
+              }
+              if (code === 'CODE-B') {
+                return { success: true, data: { _id: 'it-b', name: 'Tee 1/2', isActive: true } };
+              }
+              return { success: true, data: { _id: 'it-elbow', name: 'Elbow', isActive: true } };
+            },
+          },
+        },
+      },
+    });
+
+    const getFrameBorderColor = (tree) => {
+      const frame = findNodes(tree, (n) => n.props?.testID === 'scanner-frame')[0];
+      assert.ok(frame, 'Scanner reticle frame must exist');
+      const merged = Object.assign(
+        {},
+        ...(Array.isArray(frame.props?.style) ? frame.props.style : [frame.props?.style]).filter(Boolean)
+      );
+      return merged.borderColor;
+    };
+
+    const getCameraOverlay = (tree) =>
+      findNodes(tree, (n) => n.props?.testID === 'scanner-feedback-overlay')[0] || null;
+
+    try {
+      const BarcodeScannerModal = scannerLoader.exports.default;
+      const addScannedItem = async ({ itemId, quantity = 1, unitType = 'UNIT' }) => {
+        const nextQty = (quantitiesByItemId.get(itemId) || 0) + quantity;
+        quantitiesByItemId.set(itemId, nextQty);
+        return {
+          success: true,
+          mergedInto: nextQty > quantity ? `line-${itemId}` : null,
+          data: {
+            lines: [...quantitiesByItemId.entries()].map(([id, q]) => ({
+              lineId: `line-${id}`,
+              itemId: id,
+              status: 'matched',
+              unitType,
+              quantity: q,
+            })),
+          },
+        };
+      };
+
+      harness.mount(BarcodeScannerModal, {
+        visible: true,
+        disabled: false,
+        onClose: () => {},
+        onAddScannedItem: addScannedItem,
+      });
+
+      assert.equal(audioModeCalls, 1);
+
+      const getCam = () => findNodes(harness.current(), (n) => n.type === 'CameraView')[0];
+      // Default frame color is orange (#ed7922)
+      assert.equal(getFrameBorderColor(harness.current()), '#ed7922');
+
+      // --- Scenario 1: Same barcode at 0ms, 300ms, 900ms, 1000ms -> Total qty 2 ---
+      setClock(0);
+      await getCam().props.onBarcodeScanned({ data: 'ELBOW-001' });
+      assert.equal(quantitiesByItemId.get('it-elbow'), 1);
+      assert.equal(playCalls, 1);
+      assert.deepEqual(hapticCalls, ['light']);
+      assert.equal(getFrameBorderColor(harness.current()), '#22c55e');
+      assert.ok(textOf(harness.current()).includes('✓ Elbow added (+1) | Qty: 1'));
+
+      // 300ms duplicate -> ignored, no API/sound/haptic/cooldown reset
+      setClock(300);
+      await getCam().props.onBarcodeScanned({ data: 'ELBOW-001' });
+      assert.equal(quantitiesByItemId.get('it-elbow'), 1);
+      assert.equal(scanApiCalls.length, 1);
+      assert.equal(playCalls, 1);
+      assert.equal(hapticCalls.length, 1);
+
+      // At 500ms frame returns to orange, green confirmation overlay stays visible until 1500ms
+      setClock(500);
+      assert.equal(getFrameBorderColor(harness.current()), '#ed7922');
+      assert.ok(textOf(getCameraOverlay(harness.current())).includes('✓ Elbow added (+1) | Qty: 1'));
+
+      // 900ms duplicate -> still ignored & does not restart cooldown
+      setClock(900);
+      await getCam().props.onBarcodeScanned({ data: 'ELBOW-001' });
+      assert.equal(quantitiesByItemId.get('it-elbow'), 1);
+      assert.equal(scanApiCalls.length, 1);
+      assert.equal(playCalls, 1);
+
+      // 1000ms -> allowed again! Qty becomes 2, beep replays via seekTo(0)
+      setClock(1000);
+      await getCam().props.onBarcodeScanned({ data: 'ELBOW-001' });
+      assert.equal(quantitiesByItemId.get('it-elbow'), 2);
+      assert.equal(scanApiCalls.length, 2);
+      assert.equal(seekCalls, 1);
+      assert.equal(playCalls, 2);
+      assert.equal(hapticCalls.length, 2);
+      assert.equal(getFrameBorderColor(harness.current()), '#22c55e');
+      assert.ok(textOf(getCameraOverlay(harness.current())).includes('✓ Elbow added (+1) | Qty: 2'));
+
+      // Overlay clears 1500ms after last success (at t=2500ms)
+      setClock(2500);
+      assert.equal(getFrameBorderColor(harness.current()), '#ed7922');
+      assert.equal(getCameraOverlay(harness.current()), null);
+
+      // --- Scenario 2: Rapid A -> B -> A within 1 second -> A=1, B=1 ---
+      quantitiesByItemId.clear();
+      scanApiCalls.length = 0;
+      setClock(3000);
+      await getCam().props.onBarcodeScanned({ data: 'CODE-A' });
+      setClock(3050);
+      await getCam().props.onBarcodeScanned({ data: 'CODE-B' });
+      setClock(3200);
+      await getCam().props.onBarcodeScanned({ data: 'CODE-A' });
+
+      assert.equal(quantitiesByItemId.get('it-elbow'), 1); // CODE-A = 1
+      assert.equal(quantitiesByItemId.get('it-b'), 1); // CODE-B = 1
+      assert.deepEqual(scanApiCalls, ['CODE-A', 'CODE-B']);
+
+      // --- Scenario 3: Per-barcode async in-flight lock allows B while A is pending ---
+      let resolveA;
+      deferredCodeA = {
+        promise: new Promise((r) => {
+          resolveA = r;
+        }),
+      };
+      setClock(5000);
+      const pA1 = getCam().props.onBarcodeScanned({ data: 'DEFER-A' });
+      const pA2 = getCam().props.onBarcodeScanned({ data: 'DEFER-A' }); // concurrent dup -> blocked
+      const pB = getCam().props.onBarcodeScanned({ data: 'CODE-B' }); // different barcode -> immediate
+      await pB;
+      assert.equal(quantitiesByItemId.get('it-b'), 2);
+      resolveA({ success: true, data: { _id: 'it-a-async', name: 'Brass Valve', isActive: true } });
+      await Promise.all([pA1, pA2]);
+      assert.equal(quantitiesByItemId.get('it-a-async'), 1);
+      assert.equal(scanApiCalls.filter((c) => c === 'DEFER-A').length, 1);
+
+      // --- Scenario 4: Error triggers red frame, zero success sound/haptic, and releases for retry ---
+      const playsBeforeErr = playCalls;
+      const hapticsBeforeErr = hapticCalls.length;
+      failUnknownError = true;
+      setClock(7000);
+      await getCam().props.onBarcodeScanned({ data: 'RETRY-ERR' });
+      assert.equal(getFrameBorderColor(harness.current()), '#ef4444');
+      assert.ok(textOf(harness.current()).includes('RETRY-ERR'));
+      assert.equal(playCalls, playsBeforeErr);
+      assert.equal(hapticCalls.length, hapticsBeforeErr);
+
+      // Retry immediately after failure (within 50ms) succeeds once item exists
+      failUnknownError = false;
+      setClock(7050);
+      await getCam().props.onBarcodeScanned({ data: 'RETRY-ERR' });
+      assert.equal(getFrameBorderColor(harness.current()), '#22c55e');
+      assert.equal(playCalls, playsBeforeErr + 1);
+      assert.equal(hapticCalls.length, hapticsBeforeErr + 1);
+
+      // Closing/unmounting releases audio player and clears all timers cleanly
+      harness.unmount();
+      assert.equal(removeCalls, 1);
+      assert.equal(activeTimers.size, 0);
+    } finally {
+      Date.now = origNow;
+      global.setTimeout = origSetTimeout;
+      global.clearTimeout = origClearTimeout;
+      harness.unmount();
+      scannerLoader.cleanup();
+    }
+  });
+
+  it('keeps scanning & billing working cleanly even when expo-audio and expo-haptics fail', async () => {
+    const { stub: rnStub } = createRnStub({ initialAppState: 'active' });
+    const harness = createHookHarness();
+    const added = [];
+
+    const scannerLoader = loadTranspiledModule('src/components/billing/BarcodeScannerModal.jsx', {
+      mocks: {
+        react: harness.reactStub,
+        'react-native': rnStub,
+        '@expo/vector-icons': { Ionicons: 'Ionicons' },
+        'expo-camera': {
+          CameraView: 'CameraView',
+          useCameraPermissions: () => [{ granted: true, canAskAgain: true }, async () => ({ granted: true })],
+        },
+        'expo-audio': {
+          createAudioPlayer: () => {
+            throw new Error('Audio device unavailable');
+          },
+          setAudioModeAsync: async () => {
+            throw new Error('Audio session error');
+          },
+        },
+        'expo-haptics': {
+          ImpactFeedbackStyle: { Light: 'light' },
+          impactAsync: async () => {
+            throw new Error('Haptics unsupported');
+          },
+        },
+        '../../hooks/useAuth': {
+          useAuth: () => ({ recordActivity: () => {} }),
+        },
+        '../../api/itemApi': {
+          itemApi: {
+            async scanItem() {
+              return { success: true, data: { _id: 'it-safe', name: 'Safe Pipe', isActive: true } };
+            },
+          },
+        },
+      },
+    });
+
+    try {
+      const BarcodeScannerModal = scannerLoader.exports.default;
+      harness.mount(BarcodeScannerModal, {
+        visible: true,
+        disabled: false,
+        onClose: () => {},
+        onAddScannedItem: async ({ itemId, quantity, unitType }) => {
+          added.push({ itemId, quantity, unitType });
+          return {
+            success: true,
+            data: { lines: [{ lineId: 'l1', itemId, status: 'matched', unitType, quantity: 1 }] },
+          };
+        },
+      });
+
+      const cam = findNodes(harness.current(), (n) => n.type === 'CameraView')[0];
+      await cam.props.onBarcodeScanned({ data: 'SAFE-1' });
+      await new Promise((r) => setTimeout(r, 10));
+
+      assert.deepEqual(added, [{ itemId: 'it-safe', quantity: 1, unitType: 'UNIT' }]);
+      assert.ok(textOf(harness.current()).includes('✓ Safe Pipe added (+1) | Qty: 1'));
     } finally {
       harness.unmount();
       scannerLoader.cleanup();
